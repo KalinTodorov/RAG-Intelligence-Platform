@@ -6,12 +6,19 @@ Spec of record: `specs/rag-dd-platform-v1.md` (FR-6, FR-7, FR-8, AC-1 partial).
 
 **Blocked by:** 02 — Identity and data foundation.
 
-**Status:** ready-for-agent
+**Status:** done (2026-11-26)
 
-- [ ] Upload returns 202 with document/job ids without parsing inline; 415 for unsupported types; 413 above MAX_UPLOAD_MB
-- [ ] Raw file stored in object store keyed by tenant + document id; document and job rows created
-- [ ] Job lifecycle pending → processing → ready observable via GET /v1/jobs/{id} (stub pipeline)
-- [ ] Jobs endpoint enforces tenant check and document-visibility check: cross-tenant and unauthorized-restricted job access rejected
-- [ ] Authorized duplicate upload reuses the existing document; unauthorized duplicate gets generic 409 with no id/title/ACL change (test both)
-- [ ] restricted upload requires allowed_principals; member and admin may upload; ACL never widened by upload
-- [ ] Coverage gate ratcheted per the plan
+- [x] Upload returns 202 with document/job ids without parsing inline; 415 for unsupported types; 413 above MAX_UPLOAD_MB
+- [x] Raw file stored in object store keyed by tenant + document id; document and job rows created
+- [x] Job lifecycle pending → processing → ready observable via GET /v1/jobs/{id} (stub pipeline)
+- [x] Jobs endpoint enforces tenant check and document-visibility check: cross-tenant and unauthorized-restricted job access rejected
+- [x] Authorized duplicate upload reuses the existing document; unauthorized duplicate gets generic 409 with no id/title/ACL change (test both)
+- [x] restricted upload requires allowed_principals; member and admin may upload; ACL never widened by upload
+- [x] Coverage gate ratcheted per the plan
+
+Close notes: 87 tests pass, coverage 97.6% (gate 65). Both review axes run; fixes landed for
+the stranded-pending-job recovery gap (re-upload re-enqueues; ARQ `_job_id` dedups) and the
+concurrent-duplicate 500 (savepoint + reuse fallback). Authorized dedup reuse returns the
+existing job's current status (pending/ready), not always pending — the spec contract is
+{document_id, job_id, status}. Live compose smoke verified: rebuilt api+worker image, real
+worker drove an uploaded job to ready, dedup/ACL/415 behaviors confirmed over HTTP.
