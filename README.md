@@ -8,7 +8,7 @@ cost: local models via Ollama, self-hosted observability, committed fixture docu
 Spec of record: [`specs/rag-dd-platform-v1.md`](specs/rag-dd-platform-v1.md).
 Ticket board: [`.scratch/rag-dd-platform/issues/`](.scratch/rag-dd-platform/issues/).
 
-**Status:** ingestion pipeline (ticket 05). `POST /v1/documents` accepts multipart uploads
+**Status:** grounded answers (ticket 07). `POST /v1/documents` accepts multipart uploads
 (202 + document/job ids, no inline parsing), stores the raw file in the object store keyed by
 tenant + document id, and enqueues an ARQ job. The worker fetches the object, parses and
 chunks it, embeds the chunks via Ollama (`nomic-embed-text`), and upserts them in one
@@ -17,7 +17,12 @@ ready — observable via `GET /v1/jobs/{id}` (tenant + document-visibility check
 table has no RLS). Transient failures retry with exponential backoff; permanent failures mark
 the document failed and retain the job. Per-tenant SHA-256 dedup reuses a document only for
 authorized callers; unauthorized duplicates get a generic 409 and uploads never widen an ACL.
-Retrieval, generation, and evaluation land in subsequent tickets.
+`POST /v1/query` embeds the question, runs hybrid retrieval (dense + keyword, the ACL
+predicate inside both SQL legs) fused with RRF, generates a structured answer from ONLY the
+authorized numbered chunks (Ollama JSON-schema mode + Pydantic validation, one repair retry),
+and verifies every citation — fabricated chunk ids and altered quotes are dropped, and empty
+retrieval or zero surviving citations abstains with an explanation instead of guessing.
+Live ACL grant/revoke, Langfuse tracing, and the eval harness land in subsequent tickets.
 
 ## Quickstart (reviewer path)
 
@@ -168,8 +173,8 @@ uv run pytest --cov=app --cov-report=term-missing   # tests + coverage gate
 These are the commands CI runs (`.github/workflows/ci.yml`); CI additionally writes an XML
 coverage report. Integration tests use
 [testcontainers](https://testcontainers.com/) — a running Docker daemon is required locally
-and in CI; CI never needs Ollama or a GPU (the deterministic `FakeEmbedder` in
-`app/providers.py` stands in for the model server).
+and in CI; CI never needs Ollama or a GPU (the deterministic `FakeEmbedder` and `FakeLLM` in
+`app/providers.py` stand in for the model server; `PROVIDER_MODE=fake` selects them).
 
 Test seams (fixed by the spec): HTTP API boundary via httpx ASGI transport against real
 Postgres/Redis/SeaweedFS is primary; the ARQ job callable is invoked directly for worker-only
@@ -193,8 +198,8 @@ as its tests land.
 | 03     | upload tracer                      | 65%  |
 | 04     | parsers + chunker                  | 70%  |
 | 05     | embed + persist + retry            | 72%  |
-| 06     | retrieval ACL + RRF (current)      | 75%  |
-| 07     | grounded answers                   | 78%  |
+| 06     | retrieval ACL + RRF                | 75%  |
+| 07     | grounded answers (current)         | 78%  |
 | 08     | live ACL grant/revoke              | 80%  |
 | 09     | tracing (Langfuse)                 | 80%  |
 | 10     | EDGAR scale                        | 82%  |

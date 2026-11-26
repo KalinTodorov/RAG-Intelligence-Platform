@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import httpx
@@ -31,6 +32,7 @@ from app.db.bootstrap import APP_DB_ROLE, ensure_app_role
 from app.db.models import Tenant
 from app.main import create_app
 from app.personas import PERSONAS, TENANT_A_ID, TENANT_A_NAME, TENANT_B_ID, TENANT_B_NAME
+from app.providers import LLM, Embedder, FakeEmbedder, LLMError, Reranker
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 APP_DB_PASSWORD = "rag_app"
@@ -199,9 +201,17 @@ def upload_settings(
 
 
 @asynccontextmanager
-async def app_client(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
-    """The seam-1 bootstrap: real app lifespan + httpx ASGI transport."""
-    app = create_app(settings)
+async def app_client(
+    settings: Settings,
+    *,
+    embedder: Embedder | None = None,
+    llm: LLM | None = None,
+    reranker: Reranker | None = None,
+) -> AsyncIterator[httpx.AsyncClient]:
+    """The seam-1 bootstrap: real app lifespan + httpx ASGI transport.
+    Provider overrides inject scripted fakes for behavior the deterministic
+    providers cannot produce (invalid output, transport failures)."""
+    app = create_app(settings, embedder=embedder, llm=llm, reranker=reranker)
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
@@ -220,3 +230,47 @@ async def app_role_engine(db_settings: Settings) -> AsyncIterator[AsyncEngine]:
     engine = create_async_engine(db_settings.database_url)
     yield engine
     await engine.dispose()
+
+
+def worker_ctx(
+    engine: AsyncEngine, settings: Settings, embedder: Embedder | None = None
+) -> dict[str, Any]:
+    """The seam-2 context: the ARQ callable invoked directly with fakes."""
+    return {
+        "engine": engine,
+        "settings": settings,
+        "embedder": embedder or FakeEmbedder(),
+        "embed_semaphore": asyncio.Semaphore(settings.embed_concurrency),
+    }
+
+
+class ScriptedLLM:
+    """Returns canned raw outputs in order; records every prompt and schema.
+    Shared by the seam-3 repair tests and the seam-1 verifier/retry tests."""
+
+    def __init__(self, responses: list[str]) -> None:
+        self.responses = list(responses)
+        self.prompts: list[str] = []
+        self.schemas: list[dict[str, Any]] = []
+
+    @property
+    def calls(self) -> int:
+        return len(self.prompts)
+
+    async def generate(self, prompt: str, json_schema: dict[str, Any]) -> str:
+        self.prompts.append(prompt)
+        self.schemas.append(json_schema)
+        return self.responses.pop(0)
+
+    async def aclose(self) -> None:
+        pass
+
+
+class BrokenLLM:
+    """Transport failure on every call — the 503 path, not abstention."""
+
+    async def generate(self, prompt: str, json_schema: dict[str, Any]) -> str:
+        raise LLMError("generation request failed")
+
+    async def aclose(self) -> None:
+        pass

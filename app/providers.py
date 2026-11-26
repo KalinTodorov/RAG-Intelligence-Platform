@@ -1,4 +1,7 @@
-"""Embedder providers: Ollama HTTP client + deterministic offline fake.
+"""Model providers: one Ollama HTTP client + deterministic offline fakes.
+
+Spec (locked): ONE HTTP client implements both the Embedder and the LLM
+interface against Ollama — OllamaProvider below.
 
 nomic-embed-text REQUIRES task prefixes (model card, nomic-ai/nomic-embed-text-v1.5:
 "the text prompt must include a task instruction prefix"): documents embed as
@@ -8,15 +11,18 @@ call sites always pass raw text.
 """
 
 import hashlib
+import json
 import math
 import random
+import re
 from collections.abc import Sequence
-from typing import Protocol
+from typing import Any, Protocol
 
 import httpx
 
-from app.config import EMBED_TIMEOUT_S, Settings
+from app.config import OLLAMA_TIMEOUT_S, Settings
 from app.db.models import EMBEDDING_DIM
+from app.retrieval import RetrievedChunk
 
 DOCUMENT_PREFIX = "search_document: "
 QUERY_PREFIX = "search_query: "
@@ -34,13 +40,57 @@ class Embedder(Protocol):
     async def aclose(self) -> None: ...
 
 
-class OllamaEmbedder:
+class LLMError(Exception):
+    """The generation call failed; transient — the API surfaces 503."""
+
+
+class LLM(Protocol):
+    """Prompt in, raw model text out. json_schema is passed to the provider's
+    structured-output mode (Ollama format); validation happens in generation."""
+
+    async def generate(self, prompt: str, json_schema: dict[str, Any]) -> str: ...
+
+    async def aclose(self) -> None: ...
+
+
+class Reranker(Protocol):
+    """Reorders the ALREADY-AUTHORIZED candidate set; it can never introduce
+    a chunk (spec: rerank changes only ranking)."""
+
+    async def rerank(
+        self, question: str, chunks: Sequence[RetrievedChunk]
+    ) -> Sequence[RetrievedChunk]: ...
+
+    async def aclose(self) -> None: ...
+
+
+class IdentityReranker:
+    """Pass-through slot until the ONNX cross-encoder lands (reranker ticket)."""
+
+    async def rerank(
+        self, question: str, chunks: Sequence[RetrievedChunk]
+    ) -> Sequence[RetrievedChunk]:
+        return list(chunks)
+
+    async def aclose(self) -> None:
+        pass
+
+
+class OllamaProvider:
+    """One HTTP client implementing BOTH Embedder and LLM (spec, locked).
+
+    Generation uses JSON-schema format mode (spec amendment 4): the model is
+    mechanically constrained to the schema; Pydantic still validates semantics
+    downstream. temperature=0 for reproducible answers.
+    """
+
     def __init__(
         self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None
     ) -> None:
-        self._model = settings.embed_model
+        self._embed_model = settings.embed_model
+        self._llm_model = settings.llm_model
         self._client = httpx.AsyncClient(
-            base_url=settings.ollama_base_url, timeout=EMBED_TIMEOUT_S, transport=transport
+            base_url=settings.ollama_base_url, timeout=OLLAMA_TIMEOUT_S, transport=transport
         )
 
     async def aclose(self) -> None:
@@ -56,7 +106,7 @@ class OllamaEmbedder:
     async def _embed(self, inputs: list[str]) -> list[list[float]]:
         try:
             response = await self._client.post(
-                "/api/embed", json={"model": self._model, "input": inputs}
+                "/api/embed", json={"model": self._embed_model, "input": inputs}
             )
             response.raise_for_status()
             vectors = response.json()["embeddings"]
@@ -69,6 +119,117 @@ class OllamaEmbedder:
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
             # Message carries no document text (logs/error fields stay id-only).
             raise EmbedderError("embedding request failed") from exc
+
+    async def generate(self, prompt: str, json_schema: dict[str, Any]) -> str:
+        try:
+            response = await self._client.post(
+                "/api/chat",
+                json={
+                    "model": self._llm_model,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "format": json_schema,
+                    "stream": False,
+                    "options": {"temperature": 0},
+                },
+            )
+            response.raise_for_status()
+            content = response.json()["message"]["content"]
+            if not isinstance(content, str):
+                raise ValueError("unexpected chat response shape")
+            return content
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            # Message carries no prompt text (logs/error fields stay id-only).
+            raise LLMError("generation request failed") from exc
+
+
+class FakeLLM:
+    """Deterministic extractive stand-in for tests/CI/eval smoke (no GPU).
+
+    Parses the numbered-source prompt (format shared with build_prompt),
+    scores chunks by question-keyword overlap, and answers with a VERBATIM
+    sentence from the best-matching chunk — so its citations always verify.
+    Zero overlap (or no sources) yields empty claims: the abstention path.
+    It is deliberately not semantically smart; it is reproducible.
+    """
+
+    async def generate(self, prompt: str, json_schema: dict[str, Any]) -> str:
+        question = re.search(r"^Question: (.*)$", prompt, re.MULTILINE)
+        keywords = _keywords(question.group(1)) if question else set()
+        blocks = re.findall(
+            r"^\[\d+\] chunk_id=(\S+) \|.*?\n(.*?)(?=^\[\d+\] chunk_id=|\Z)",
+            prompt,
+            re.MULTILINE | re.DOTALL,
+        )
+        best_id: str | None = None
+        best_text = ""
+        best_score = 0
+        for chunk_id, text in blocks:
+            text = text.strip()
+            score = sum(1 for keyword in keywords if keyword in text.lower())
+            if score > best_score:
+                best_id, best_text, best_score = chunk_id, text, score
+        if best_id is None:
+            return json.dumps(
+                {"answer": "The provided sources do not cover this question.", "claims": []}
+            )
+        sentence = max(
+            re.split(r"(?<=[.!?])\s+", best_text),
+            key=lambda s: sum(1 for keyword in keywords if keyword in s.lower()),
+        ).strip()
+        return json.dumps(
+            {"answer": sentence, "claims": [{"chunk_ids": [best_id], "quote": sentence}]}
+        )
+
+    async def aclose(self) -> None:
+        pass
+
+
+_STOPWORDS = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "did",
+        "do",
+        "does",
+        "for",
+        "from",
+        "how",
+        "in",
+        "is",
+        "it",
+        "of",
+        "on",
+        "or",
+        "s",
+        "t",
+        "that",
+        "the",
+        "to",
+        "was",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "with",
+    ]
+)
+
+
+def _keywords(question: str) -> set[str]:
+    return {
+        token
+        for token in re.findall(r"[a-z0-9]+", question.lower())
+        if len(token) > 1 and token not in _STOPWORDS
+    }
 
 
 class FakeEmbedder:

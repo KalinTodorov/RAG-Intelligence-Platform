@@ -15,6 +15,16 @@ from app.health import router as health_router
 from app.jobs import router as jobs_router
 from app.logging import configure_logging
 from app.object_store import ensure_bucket
+from app.providers import (
+    LLM,
+    Embedder,
+    FakeEmbedder,
+    FakeLLM,
+    IdentityReranker,
+    OllamaProvider,
+    Reranker,
+)
+from app.query import router as query_router
 
 logger = structlog.get_logger()
 
@@ -24,7 +34,15 @@ def _tenant_field(request: Request) -> dict[str, str]:
     return {"tenant_id": tenant_id} if tenant_id else {}
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    embedder: Embedder | None = None,
+    llm: LLM | None = None,
+    reranker: Reranker | None = None,
+) -> FastAPI:
+    """Provider overrides are the test seam for scripted fakes; the default
+    selection is env-only (PROVIDER_MODE), like all other configuration."""
     resolved = settings if settings is not None else Settings()
     configure_logging(resolved.log_level)
 
@@ -34,18 +52,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.engine = create_async_engine(
             resolved.database_url, connect_args={"timeout": CHECK_TIMEOUT_S}
         )
+        if resolved.provider_mode == "fake":
+            app.state.embedder = embedder or FakeEmbedder()
+            app.state.llm = llm or FakeLLM()
+        else:
+            # One HTTP client implements both interfaces (spec, locked);
+            # created only when at least one interface is not overridden.
+            shared = None if embedder is not None and llm is not None else OllamaProvider(resolved)
+            app.state.embedder = embedder if embedder is not None else shared
+            app.state.llm = llm if llm is not None else shared
+        app.state.reranker = reranker or IdentityReranker()
         await ensure_bucket(resolved)
         yield
+        await app.state.embedder.aclose()
+        if app.state.llm is not app.state.embedder:
+            await app.state.llm.aclose()
+        await app.state.reranker.aclose()
         await app.state.engine.dispose()
 
     app = FastAPI(title="rag-dd-platform", lifespan=lifespan)
     app.include_router(health_router)
     app.include_router(documents_router)
     app.include_router(jobs_router)
+    app.include_router(query_router)
 
     @app.middleware("http")
     async def request_context(request: Request, call_next: RequestResponseEndpoint) -> Response:
         request_id = uuid4().hex
+        request.state.request_id = request_id
         structlog.contextvars.bind_contextvars(request_id=request_id)
         started = time.perf_counter()
         try:

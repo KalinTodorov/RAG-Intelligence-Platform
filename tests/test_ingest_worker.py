@@ -15,7 +15,7 @@ import pytest
 from arq.connections import RedisSettings
 from arq.worker import create_worker
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app import worker as worker_module
 from app.chunker import chunk_blocks
@@ -25,9 +25,9 @@ from app.db.session import tenant_session
 from app.object_store import s3_client
 from app.parsers import parse_document
 from app.personas import DEMO_RESTRICTED_PRINCIPALS, TENANT_A_ID
-from app.providers import Embedder, EmbedderError, FakeEmbedder
+from app.providers import EmbedderError, FakeEmbedder
 from app.worker import WorkerSettings, ingest_document
-from tests.conftest import app_client, post_upload, token_for
+from tests.conftest import app_client, post_upload, token_for, worker_ctx
 
 FILINGS_DIR = Path(__file__).parent / "fixtures" / "filings"
 
@@ -38,17 +38,6 @@ def unique_filing_bytes() -> bytes:
     ignored by the parser, so the chunk set is the real filing's."""
     filing = (FILINGS_DIR / "aapl-20240928.htm").read_bytes()
     return filing + b"\n<!-- " + uuid4().hex.encode() + b" -->"
-
-
-def worker_ctx(
-    engine: AsyncEngine, settings: Settings, embedder: Embedder | None = None
-) -> dict[str, Any]:
-    return {
-        "engine": engine,
-        "settings": settings,
-        "embedder": embedder or FakeEmbedder(),
-        "embed_semaphore": asyncio.Semaphore(settings.embed_concurrency),
-    }
 
 
 class TrackingEmbedder:
@@ -272,7 +261,7 @@ async def test_arq_worker_runs_jobs_concurrently(
     monkeypatch.setenv("REDIS_URL", upload_settings.redis_url)
     monkeypatch.setenv("S3_ENDPOINT_URL", upload_settings.s3_endpoint_url)
     embedder = TrackingEmbedder(delay_s=0.2)
-    monkeypatch.setattr(worker_module, "OllamaEmbedder", lambda settings: embedder)
+    monkeypatch.setattr(worker_module, "OllamaProvider", lambda settings: embedder)
     token = token_for("member-a", jwt_keypair[0])
     headers = {"Authorization": f"Bearer {token}"}
     async with app_client(upload_settings) as client:
@@ -522,7 +511,7 @@ async def test_enqueued_job_reaches_ready_through_real_queue(
     monkeypatch.setenv("DATABASE_URL", upload_settings.database_url)
     monkeypatch.setenv("REDIS_URL", upload_settings.redis_url)
     monkeypatch.setenv("S3_ENDPOINT_URL", upload_settings.s3_endpoint_url)
-    monkeypatch.setattr(worker_module, "OllamaEmbedder", lambda settings: FakeEmbedder())
+    monkeypatch.setattr(worker_module, "OllamaProvider", lambda settings: FakeEmbedder())
     token = token_for("member-a", jwt_keypair[0])
     headers = {"Authorization": f"Bearer {token}"}
 

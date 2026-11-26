@@ -1,10 +1,14 @@
+from typing import Literal
+
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CHECK_TIMEOUT_S = 2.0
 S3_IO_TIMEOUT_S = 30.0
-# A cold model load on the laptop GPU can take tens of seconds.
-EMBED_TIMEOUT_S = 120.0
+# One client serves embed and generate. Measured on the dev laptop: the FIRST
+# 7B generation (cold load + grammar compile) exceeded 120 s; warm calls are
+# seconds. 300 s keeps a cold first query from failing with a 503.
+OLLAMA_TIMEOUT_S = 300.0
 # Spec defaults; the chunker imports these so the window has one source.
 DEFAULT_CHUNK_TOKENS = 600
 DEFAULT_OVERLAP_TOKENS = 80
@@ -42,6 +46,12 @@ class Settings(BaseSettings):
     chunk_overlap_tokens: int = DEFAULT_OVERLAP_TOKENS
     ollama_base_url: str = "http://localhost:11434"
     embed_model: str = "nomic-embed-text"
+    llm_model: str = "qwen2.5:7b-instruct"
+    # "fake" swaps in the deterministic offline providers (tests, CI, eval
+    # smoke, GPU-less demo); "ollama" is the real local model stack.
+    provider_mode: Literal["ollama", "fake"] = "ollama"
+    # Rerank slot: off by default (spec); the ONNX cross-encoder lands later.
+    rerank_enabled: bool = False
     embed_batch_size: int = 32
     embed_concurrency: int = 4
     ingest_concurrency: int = 4

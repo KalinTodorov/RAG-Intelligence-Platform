@@ -366,7 +366,7 @@ async def test_reupload_recovers_a_job_stranded_by_queue_failure(
     monkeypatch.setenv("DATABASE_URL", upload_settings.database_url)
     monkeypatch.setenv("REDIS_URL", upload_settings.redis_url)
     monkeypatch.setenv("S3_ENDPOINT_URL", upload_settings.s3_endpoint_url)
-    monkeypatch.setattr(worker_module, "OllamaEmbedder", lambda settings: FakeEmbedder())
+    monkeypatch.setattr(worker_module, "OllamaProvider", lambda settings: FakeEmbedder())
     worker = create_worker(
         WorkerSettings,
         burst=True,

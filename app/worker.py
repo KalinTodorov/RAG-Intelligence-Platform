@@ -28,7 +28,7 @@ from app.db.session import tenant_session
 from app.logging import configure_logging
 from app.object_store import s3_client
 from app.parsers import ParseError, UnsupportedDocumentError, parse_document
-from app.providers import Embedder, EmbedderError, OllamaEmbedder
+from app.providers import Embedder, EmbedderError, OllamaProvider
 
 logger = structlog.get_logger()
 
@@ -224,7 +224,7 @@ async def startup(ctx: dict[str, Any]) -> None:
     configure_logging(settings.log_level)
     ctx["settings"] = settings
     ctx["engine"] = create_async_engine(settings.database_url)
-    ctx["embedder"] = OllamaEmbedder(settings)
+    ctx["embedder"] = OllamaProvider(settings)
     ctx["embed_semaphore"] = asyncio.Semaphore(settings.embed_concurrency)
 
 

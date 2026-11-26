@@ -14,13 +14,13 @@ import pytest
 
 from app.config import Settings
 from app.db.models import EMBEDDING_DIM
-from app.providers import Embedder, EmbedderError, FakeEmbedder, OllamaEmbedder
+from app.providers import Embedder, EmbedderError, FakeEmbedder, OllamaProvider
 
 Handler = Callable[[httpx.Request], httpx.Response]
 
 
-def make_embedder(handler: Handler) -> OllamaEmbedder:
-    return OllamaEmbedder(Settings(), transport=httpx.MockTransport(handler))
+def make_embedder(handler: Handler) -> OllamaProvider:
+    return OllamaProvider(Settings(), transport=httpx.MockTransport(handler))
 
 
 def ok_handler(vectors: list[list[float]]) -> Handler:
