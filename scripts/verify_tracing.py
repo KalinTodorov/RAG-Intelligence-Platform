@@ -14,14 +14,13 @@ scripts/seed.py), models pulled. Usage:
 
 import sys
 import time
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
 import jwt
 
-from app.personas import PERSONAS
+from app.personas import persona_claims
 
 API = "http://localhost:8000"
 LANGFUSE = "http://localhost:3000"
@@ -37,15 +36,11 @@ def mint_member_token() -> str:
     key_path = Path("keys/jwt_private.pem")
     if not key_path.exists():
         sys.exit("error: run scripts/setup_keys.py first (no demo private key)")
-    persona = PERSONAS["member-a"]
-    claims = {
-        "sub": persona.sub,
-        "tenant_id": str(persona.tenant_id),
-        "groups": list(persona.groups),
-        "role": persona.role,
-        "exp": datetime.now(UTC) + timedelta(hours=1),
-    }
-    return jwt.encode(claims, key_path.read_text(encoding="utf-8"), algorithm="RS256")
+    return jwt.encode(
+        persona_claims("member-a", ttl_hours=1),
+        key_path.read_text(encoding="utf-8"),
+        algorithm="RS256",
+    )
 
 
 def wait_for_job(client: httpx.Client, job_id: str, headers: dict[str, str]) -> dict:

@@ -22,7 +22,7 @@ from app.object_store import s3_client
 from app.personas import TENANT_A_ID
 from app.providers import FakeEmbedder
 from app.worker import WorkerSettings
-from tests.conftest import app_client, post_upload, token_for
+from tests.conftest import PROJECT_ROOT, app_client, post_upload, token_for
 
 
 async def test_upload_returns_202_pending_with_ids(
@@ -70,6 +70,18 @@ async def test_unsupported_type_returns_415(
     token = token_for("member-a", jwt_keypair[0])
     response = await post_upload(client, token, filename=filename)
     assert response.status_code == 415
+
+
+async def test_real_multimb_10k_passes_the_default_upload_cap(
+    client: httpx.AsyncClient, jwt_keypair: tuple[str, str]
+) -> None:
+    """Ticket 10: MAX_UPLOAD_MB admits real 10-K HTML, not just toy memos."""
+    filing = PROJECT_ROOT / "tests" / "fixtures" / "filings" / "aapl-20240928.htm"
+    content = filing.read_bytes()
+    assert len(content) > 1024 * 1024  # a real multi-MB filing, not a stub
+    token = token_for("member-a", jwt_keypair[0])
+    response = await post_upload(client, token, content=content, filename=filing.name)
+    assert response.status_code == 202
 
 
 async def test_oversize_returns_413_and_limit_boundary_accepted(

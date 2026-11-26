@@ -41,7 +41,9 @@ class Settings(BaseSettings):
     s3_secret_access_key: str = "local-dev"  # noqa: S105 - local-demo default, real value from env
     s3_bucket: str = "rag-documents"
     s3_region: str = "us-east-1"
-    max_upload_mb: int = 25
+    # Real 10-K HTML runs multi-MB and the largest exceed 25; 50 admits the
+    # whole EDGAR scale corpus (ticket 10) while still bounding request size.
+    max_upload_mb: int = 50
     chunk_tokens: int = DEFAULT_CHUNK_TOKENS
     chunk_overlap_tokens: int = DEFAULT_OVERLAP_TOKENS
     ollama_base_url: str = "http://localhost:11434"

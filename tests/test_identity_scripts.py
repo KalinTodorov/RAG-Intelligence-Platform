@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -20,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from app.config import Settings
 from app.db.models import Document, Tenant
 from app.main import create_app
-from app.personas import PERSONAS, TENANT_A_ID, TENANT_B_ID
+from app.personas import PERSONAS, TENANT_A_ID, TENANT_B_ID, persona_claims
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -126,6 +127,19 @@ async def test_minted_persona_tokens_open_the_right_tenant_door(
                 else:
                     assert B_TITLE in titles
                     assert A_TITLE not in titles
+
+
+def test_persona_claims_match_the_seeded_persona() -> None:
+    """The shared claim shape used by the mint CLI and the proof scripts."""
+    persona = PERSONAS["insider"]
+    claims = persona_claims("insider", ttl_hours=6)
+    assert claims["sub"] == persona.sub
+    assert claims["tenant_id"] == str(persona.tenant_id)
+    assert claims["groups"] == list(persona.groups)
+    assert claims["role"] == persona.role
+    exp = claims["exp"]
+    assert isinstance(exp, datetime)
+    assert datetime.now(UTC) < exp <= datetime.now(UTC) + timedelta(hours=6)
 
 
 async def test_mint_explicit_claims_token_works(chain: Path, db_settings: Settings) -> None:

@@ -26,3 +26,7 @@ keys/
 
 # Agent session locals
 .qwen/
+
+# Downloaded EDGAR scale corpus (ticket 10): reproducible via
+# scripts/download_edgar.py; the manifest pins ids + content hashes.
+data/edgar/

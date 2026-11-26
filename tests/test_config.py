@@ -30,6 +30,11 @@ def test_invalid_chunk_settings_rejected() -> None:
         Settings(chunk_overlap_tokens=-1)
 
 
+def test_upload_cap_default_admits_real_10ks() -> None:
+    # _env_file=None: the committed default, not a developer's local .env.
+    assert Settings(_env_file=None).max_upload_mb == 50
+
+
 def test_embedder_settings_defaults() -> None:
     settings = Settings()
     assert settings.ollama_base_url == "http://localhost:11434"

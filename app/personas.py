@@ -7,6 +7,7 @@ only, no IdP).
 """
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 
@@ -48,3 +49,16 @@ PERSONAS: dict[str, Persona] = {
         Persona("user-b", "Tenant B user", "user-b", TENANT_B_ID, ("research",), "member"),
     )
 }
+
+
+def persona_claims(persona_key: str, *, ttl_hours: float = 12.0) -> dict[str, object]:
+    """The JWT claim set for a seeded persona — one shape shared by the mint
+    CLI and the host-side proof scripts (signing stays with the caller)."""
+    persona = PERSONAS[persona_key]
+    return {
+        "sub": persona.sub,
+        "tenant_id": str(persona.tenant_id),
+        "groups": list(persona.groups),
+        "role": persona.role,
+        "exp": datetime.now(UTC) + timedelta(hours=ttl_hours),
+    }

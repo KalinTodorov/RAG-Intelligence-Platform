@@ -62,7 +62,7 @@ concurrency = ["greenlet"]
 [tool.coverage.report]
 # Coverage ratchet: starts low at the walking skeleton (ticket 01) and rises
 # ticket by ticket to 85 at acceptance. See README "Coverage ratchet".
-fail_under = 80
+fail_under = 82
 show_missing = true
 
 [tool.mypy]

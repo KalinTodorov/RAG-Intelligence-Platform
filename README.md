@@ -8,7 +8,7 @@ cost: local models via Ollama, self-hosted observability, committed fixture docu
 Spec of record: [`specs/rag-dd-platform-v1.md`](specs/rag-dd-platform-v1.md).
 Ticket board: [`.scratch/rag-dd-platform/issues/`](.scratch/rag-dd-platform/issues/).
 
-**Status:** Langfuse tracing (ticket 09). `POST /v1/documents` accepts multipart uploads
+**Status:** EDGAR scale corpus (ticket 10). `POST /v1/documents` accepts multipart uploads
 (202 + document/job ids, no inline parsing), stores the raw file in the object store keyed by
 tenant + document id, and enqueues an ARQ job. The worker fetches the object, parses and
 chunks it, embeds the chunks via Ollama (`nomic-embed-text`), and upserts them in one
@@ -28,8 +28,10 @@ re-ingestion — the restricted-file outsider's abstention flips to a cited answ
 as the admin grants and revokes the outsider's principal. Validation mirrors the upload
 rules (`restricted` requires `allowed_principals`). Every query and every ingestion attempt
 is traced in self-hosted Langfuse v3, and the `trace_id` in the query response (and in
-`GET /v1/jobs/{id}`) links straight to the trace. The eval harness lands in subsequent
-tickets.
+`GET /v1/jobs/{id}`) links straight to the trace. A rate-capped EDGAR downloader scales the
+corpus to 300+ real 10-K filings, and a scripted bulk run ingests them through the normal
+upload path while probing that the API never blocks (see below). The eval harness lands in
+subsequent tickets.
 
 ## Quickstart (reviewer path)
 
@@ -145,6 +147,49 @@ failures (unreadable bytes, missing object) fail fast. Either way the document i
 `failed` with an error message and the job row is retained for inspection. Error messages
 carry ids and safe descriptions only — never document text.
 
+### EDGAR scale corpus (bulk ingestion, AC-1)
+
+`scripts/download_edgar.py` acquires 300+ real public SEC EDGAR filings with proper
+etiquette: a descriptive User-Agent identifying the project and contact, and a conservative
+request-rate cap (default **4 requests/s**, refused above SEC's 10 requests/s fair-access
+ceiling). The UA must be the plain `Name email@domain` shape — SEC's edge returns
+`403 Undeclared Automated Tool` for versioned/parenthesized UAs and noreply addresses
+(verified live); `--contact` / `EDGAR_CONTACT` override the address. Downloads are
+resumable: `data/edgar/manifest.json` records every filing (accession, CIK, form, filing
+date, source URL, local path, **SHA-256**, size) after each file, and a re-run verifies the
+bytes on disk against the manifest and skips what is complete.
+
+```bash
+uv run python scripts/download_edgar.py            # 320 10-Ks, round-robin across ~150 large caps
+uv run python scripts/bulk_ingest.py               # ingest them all + responsiveness probe
+```
+
+The corpus is git-ignored (`data/edgar/`, ~1.4 GB); the manifest is the durable artifact the
+corpus-freeze ticket pins (document ids + content hashes). Selection is round-robin across
+companies (newest 10-K of every company first), so even a partial download spans every
+sector. `MAX_UPLOAD_MB` defaults to **50** so real multi-MB 10-K HTML passes validation.
+
+`scripts/bulk_ingest.py` uploads every manifest filing through the **normal upload path**
+(`POST /v1/documents`, dedup included), tracks every job to `ready` or `failed`, and —
+concurrently with the whole run — probes `GET /healthz`, `GET /v1/documents`, and
+`GET /v1/jobs/{id}` every 0.5 s, recording each latency. A probe counts as blocked if it
+errors, times out, returns non-200, or exceeds 5 s. The report
+(`data/edgar/bulk-ingest-report.json`) pairs every document id with its content hash and
+records status counts, probe percentiles, and wall-clock cost.
+
+Measured on the dev laptop (RTX 4060 8 GB, 32 GB RAM, Docker/WSL2, real Ollama
+`nomic-embed-text`), 320 10-Ks / 147 companies / 1.42 GB (largest 18.3 MB, median 3.5 MB):
+
+- Download: 122 s at 4 requests/s; a re-run verified all 320 SHA-256s and re-downloaded nothing.
+- Bulk ingestion: **320/320 jobs `ready`, 0 failed**, through the normal upload path.
+  Wall clock **2698 s (~45 min)** — upload phase 61 s, the rest is parse/chunk/embed/upsert
+  in the worker (~8.4 s per document at `INGEST_CONCURRENCY=4`). Embedding time measured
+  directly from the 320 Langfuse ingest traces' `embed` spans: **8852 s total (147.5 min),
+  mean 27.7 s/document** — 3.28× the wall clock, i.e. embedding dominates the batch.
+- Responsiveness during the whole run: **10,322 probes, 0 blocked** —
+  healthz p50/p95/max = 31/109/687 ms, list = 140/297/906 ms, jobs = 109/219/766 ms
+  (probe timeout 10 s, blocked threshold 5 s).
+
 ### Tracing (Langfuse v3)
 
 Every query runs inside **one Langfuse trace** with spans `auth`, `embed_query`,
@@ -253,8 +298,8 @@ as its tests land.
 | 06     | retrieval ACL + RRF                | 75%  |
 | 07     | grounded answers                   | 78%  |
 | 08     | live ACL grant/revoke              | 80%  |
-| 09     | tracing (Langfuse) (current)       | 80%  |
-| 10     | EDGAR scale                        | 82%  |
+| 09     | tracing (Langfuse)                 | 80%  |
+| 10     | EDGAR scale (current)              | 82%  |
 | 11–13  | corpus freeze + eval harness       | 84%  |
 | 14     | demo walkthrough                   | 85%  |
 | 15     | reranker experiment                | 85%  |
