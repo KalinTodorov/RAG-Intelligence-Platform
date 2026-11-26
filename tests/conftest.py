@@ -20,7 +20,7 @@ from alembic.config import Config
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from testcontainers.core.container import DockerContainer
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
@@ -212,3 +212,11 @@ async def app_client(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
 async def client(upload_settings: Settings, tenants: None) -> AsyncIterator[httpx.AsyncClient]:
     async with app_client(upload_settings) as c:
         yield c
+
+
+@pytest.fixture
+async def app_role_engine(db_settings: Settings) -> AsyncIterator[AsyncEngine]:
+    """Engine bound to the NON-OWNER app role — RLS applies to every query."""
+    engine = create_async_engine(db_settings.database_url)
+    yield engine
+    await engine.dispose()

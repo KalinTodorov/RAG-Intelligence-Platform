@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     ingest_concurrency: int = 4
     ingest_max_attempts: int = 3
     ingest_retry_base_s: float = 1.0
+    retrieval_candidates: int = 40
+    rrf_k: int = 60
     log_level: str = "INFO"
 
     @model_validator(mode="after")
@@ -62,4 +64,10 @@ class Settings(BaseSettings):
             raise ValueError("ingest_max_attempts must be >= 1")
         if self.ingest_retry_base_s < 0:
             raise ValueError("ingest_retry_base_s must be >= 0")
+        return self
+
+    @model_validator(mode="after")
+    def _check_retrieval_limits(self) -> "Settings":
+        if min(self.retrieval_candidates, self.rrf_k) < 1:
+            raise ValueError("retrieval_candidates and rrf_k must be >= 1")
         return self

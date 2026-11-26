@@ -75,3 +75,26 @@ def test_ingest_settings_come_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_invalid_ingest_settings_rejected(overrides: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         Settings(**overrides)
+
+
+def test_retrieval_settings_defaults_match_spec() -> None:
+    settings = Settings()
+    assert settings.retrieval_candidates == 40
+    assert settings.rrf_k == 60
+
+
+def test_retrieval_settings_come_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RETRIEVAL_CANDIDATES", "25")
+    monkeypatch.setenv("RRF_K", "30")
+    settings = Settings()
+    assert settings.retrieval_candidates == 25
+    assert settings.rrf_k == 30
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"retrieval_candidates": 0}, {"rrf_k": 0}, {"retrieval_candidates": -1}, {"rrf_k": -1}],
+)
+def test_invalid_retrieval_settings_rejected(overrides: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        Settings(**overrides)

@@ -192,8 +192,8 @@ as its tests land.
 | 02     | identity + data foundation         | 60%  |
 | 03     | upload tracer                      | 65%  |
 | 04     | parsers + chunker                  | 70%  |
-| 05     | embed + persist + retry (current)  | 72%  |
-| 06     | retrieval ACL + RRF                | 75%  |
+| 05     | embed + persist + retry            | 72%  |
+| 06     | retrieval ACL + RRF (current)      | 75%  |
 | 07     | grounded answers                   | 78%  |
 | 08     | live ACL grant/revoke              | 80%  |
 | 09     | tracing (Langfuse)                 | 80%  |
