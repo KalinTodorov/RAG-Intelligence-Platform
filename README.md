@@ -8,7 +8,7 @@ cost: local models via Ollama, self-hosted observability, committed fixture docu
 Spec of record: [`specs/rag-dd-platform-v1.md`](specs/rag-dd-platform-v1.md).
 Ticket board: [`.scratch/rag-dd-platform/issues/`](.scratch/rag-dd-platform/issues/).
 
-**Status:** grounded answers (ticket 07). `POST /v1/documents` accepts multipart uploads
+**Status:** live ACL grant/revoke (ticket 08). `POST /v1/documents` accepts multipart uploads
 (202 + document/job ids, no inline parsing), stores the raw file in the object store keyed by
 tenant + document id, and enqueues an ARQ job. The worker fetches the object, parses and
 chunks it, embeds the chunks via Ollama (`nomic-embed-text`), and upserts them in one
@@ -22,7 +22,12 @@ predicate inside both SQL legs) fused with RRF, generates a structured answer fr
 authorized numbered chunks (Ollama JSON-schema mode + Pydantic validation, one repair retry),
 and verifies every citation — fabricated chunk ids and altered quotes are dropped, and empty
 retrieval or zero surviving citations abstains with an explanation instead of guessing.
-Live ACL grant/revoke, Langfuse tracing, and the eval harness land in subsequent tickets.
+`PATCH /v1/documents/{id}/acl` (admin only; members get 403) updates the document and ALL
+its chunks in one transaction, so a grant or revoke applies to the very next query with no
+re-ingestion — the restricted-file outsider's abstention flips to a cited answer and back
+as the admin grants and revokes the outsider's principal. Validation mirrors the upload
+rules (`restricted` requires `allowed_principals`). Langfuse tracing and the eval harness
+land in subsequent tickets.
 
 ## Quickstart (reviewer path)
 
@@ -79,7 +84,9 @@ uv run python scripts/mint_token.py --persona member-a
 
 Paste the printed token into Swagger's **Authorize** dialog (`Bearer <token>`), then call
 `GET /v1/documents`, upload a file with `POST /v1/documents` (multipart; `visibility=restricted`
-requires a comma-separated `allowed_principals` list), and poll `GET /v1/jobs/{job_id}`.
+requires a comma-separated `allowed_principals` list), poll `GET /v1/jobs/{job_id}`, and —
+with an admin token — grant or revoke access via `PATCH /v1/documents/{id}/acl` (JSON body:
+`visibility` plus an `allowed_principals` list).
 Without a valid token every `/v1` route returns 401; until `JWT_PUBLIC_KEY` is set the API
 fails closed. A real IdP's public key can replace the demo key with zero code changes.
 
@@ -199,8 +206,8 @@ as its tests land.
 | 04     | parsers + chunker                  | 70%  |
 | 05     | embed + persist + retry            | 72%  |
 | 06     | retrieval ACL + RRF                | 75%  |
-| 07     | grounded answers (current)         | 78%  |
-| 08     | live ACL grant/revoke              | 80%  |
+| 07     | grounded answers                   | 78%  |
+| 08     | live ACL grant/revoke (current)    | 80%  |
 | 09     | tracing (Langfuse)                 | 80%  |
 | 10     | EDGAR scale                        | 82%  |
 | 11–13  | corpus freeze + eval harness       | 84%  |

@@ -1,7 +1,10 @@
-"""Document upload and listing.
+"""Document upload, listing, and live ACL management.
 
 Listing: RLS is tenant-only, so the per-document ACL predicate is applied here
 too — without it, members would see restricted titles.
+
+ACL PATCH (admin): document and ALL its chunks update in one transaction, so
+the change applies to the very next query with no re-ingestion.
 
 Upload (spec ingestion flow): validation → SHA-256 → per-tenant dedup → object
 store → document + job rows → enqueue → 202. No parsing in the request. Dedup
@@ -15,22 +18,25 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
+import structlog
 from arq.connections import RedisSettings, create_pool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.acl import acl_predicate
 from app.auth import get_caller
 from app.config import S3_IO_TIMEOUT_S, Settings
-from app.db.models import Document, IngestionJob
+from app.db.models import Chunk, Document, IngestionJob
 from app.db.session import tenant_session
 from app.object_store import s3_client
 from app.security import Caller
 
 router = APIRouter(prefix="/v1/documents", tags=["documents"])
+
+logger = structlog.get_logger()
 
 SUPPORTED_EXTENSIONS = frozenset({".pdf", ".html", ".htm", ".docx", ".txt"})
 
@@ -49,6 +55,28 @@ class UploadAccepted(BaseModel):
     document_id: UUID
     job_id: UUID
     status: str
+
+
+class AclUpdate(BaseModel):
+    visibility: Literal["tenant", "restricted"]
+    allowed_principals: list[str] = []
+
+    @field_validator("allowed_principals")
+    @classmethod
+    def _clean_principals(cls, value: list[str]) -> list[str]:
+        return [principal.strip() for principal in value if principal.strip()]
+
+    @model_validator(mode="after")
+    def _restricted_requires_principals(self) -> "AclUpdate":
+        if self.visibility == "restricted" and not self.allowed_principals:
+            raise ValueError("allowed_principals is required for restricted visibility")
+        return self
+
+
+class AclUpdated(BaseModel):
+    document_id: UUID
+    visibility: str
+    allowed_principals: list[str]
 
 
 async def _enqueue_ingest(settings: Settings, job_id: UUID) -> None:
@@ -191,3 +219,54 @@ async def list_documents(
         )
         documents = (await session.execute(stmt)).scalars().all()
     return [DocumentSummary.model_validate(document) for document in documents]
+
+
+@router.patch("/{document_id}/acl")
+async def update_document_acl(
+    document_id: UUID,
+    body: AclUpdate,
+    request: Request,
+    caller: Annotated[Caller, Depends(get_caller)],
+) -> AclUpdated:
+    """Admin-only ACL management, effective on the very next query.
+
+    Scope is the whole firm, not the caller's principals: an admin must be
+    able to grant access to restricted documents they cannot themselves read.
+    RLS plus the tenant predicate keep the lookup inside the firm; anything
+    else is the same generic 404.
+    """
+    if caller.role != "admin":
+        raise HTTPException(status_code=403, detail="admin role required")
+    engine: AsyncEngine = request.app.state.engine
+    async with tenant_session(engine, caller.tenant_id) as session:
+        # Same row lock as the worker's ACL-copying upsert: document and
+        # chunks commit together and never disagree, even under a concurrent
+        # PATCH or re-ingestion.
+        document = (
+            await session.execute(
+                select(Document)
+                .where(Document.id == document_id, Document.tenant_id == caller.tenant_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if document is None:
+            raise HTTPException(status_code=404, detail="document not found")
+        await session.execute(
+            update(Chunk)
+            .where(Chunk.document_id == document_id, Chunk.tenant_id == caller.tenant_id)
+            .values(visibility=body.visibility, allowed_principals=body.allowed_principals)
+        )
+        document.visibility = body.visibility
+        document.allowed_principals = body.allowed_principals
+    # After commit: the event marks a persisted permission change, ids only.
+    logger.info(
+        "document_acl_updated",
+        document_id=str(document_id),
+        visibility=body.visibility,
+        principal_count=len(body.allowed_principals),
+    )
+    return AclUpdated(
+        document_id=document_id,
+        visibility=body.visibility,
+        allowed_principals=body.allowed_principals,
+    )

@@ -6,11 +6,13 @@ Spec of record: `specs/rag-dd-platform-v1.md` (FR-5, AC-4).
 
 **Blocked by:** 07 — Grounded answers.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] PATCH requires role admin; member attempts return 403
-- [ ] Document and all chunks update atomically in one transaction (no stale-permission window)
-- [ ] Grant takes effect on the next query without re-ingestion (API-seam test: abstain → grant → cited answer)
-- [ ] Revoke takes effect on the next query (answer → revoke → abstain)
-- [ ] Validation mirrors upload rules: restricted requires allowed_principals
-- [ ] Coverage gate ratcheted per the plan
+- [x] PATCH requires role admin; member attempts return 403 — role gate runs before any DB lookup: parametrized 403 tests for member-a/outsider/insider (insider can READ the memo but still cannot manage it), member + unknown id is still 403 (no existence oracle), missing/invalid token 401
+- [x] Document and all chunks update atomically in one transaction (no stale-permission window) — one `tenant_session` transaction: `SELECT … FOR UPDATE` on the document (same row lock and lock order as the worker's ACL-copying upsert, so PATCH serializes against re-ingestion), bulk `UPDATE chunks`, ORM document update, commit together. API-seam proof: the restricted fixture has three heading-delimited sections → three chunks; after the grant, three questions answer from three DISTINCT chunk ids; after the revoke, all three abstain (`test_grant_and_revoke_reach_every_chunk_not_just_the_first`)
+- [x] Grant takes effect on the next query without re-ingestion (API-seam test: abstain → grant → cited answer) — `test_grant_and_revoke_change_the_very_next_answer`: outsider abstains (no restricted text in the explanation) → admin grants `user:outsider` → same question returns the verbatim cited answer; listing visibility flips with it; the grant is additive (insider keeps access) and principal-specific (member still abstains)
+- [x] Revoke takes effect on the next query (answer → revoke → abstain) — same test: admin revokes back to `group:deal-confidential` → outsider abstains again, listing hides the title again
+- [x] Validation mirrors upload rules: restricted requires allowed_principals — 7-case 422 parametrization (missing visibility, restricted without/with empty/with blank-only principals, unknown visibility, principals not a list) each followed by a no-change query; whitespace stripping parity test (`" user:outsider "` → `user:outsider`); `visibility=tenant` flip opens the document to every member and back
+- [x] Coverage gate ratcheted per the plan — `fail_under` 78 → 80; final full suite 278 passed at 98.58% (2 readyz failures were load-induced 2 s-check timeouts on a busy machine — the same module passes 5/5 in isolation, `app/health.py` untouched by this ticket); `app/documents.py` at 100%
+
+Implementation notes: `AclUpdate`/`AclUpdated` models + `update_document_acl` in `app/documents.py`. Admin scope is the whole FIRM, not the caller's principals — the demo admin (`admin-a`, groups `deal-team`) is deliberately not in `group:deal-confidential` yet manages that document; RLS + explicit tenant predicate keep the lookup inside the firm, anything else is the same generic 404 as the jobs endpoint. Response `{document_id, visibility, allowed_principals}` per the spec contract. Review fix landed: id-only `document_acl_updated` structlog event after commit (security-relevant mutation, query.py pattern). Both review axes run: Standards — no hard violations (validation-shape and fixture duplication left as judgement calls: different input shapes, per-module corpora are the established convention); Spec — contract delivered, no missing requirements or scope creep. Known nuance: FastAPI validates the body before the handler, so a member sending an INVALID body gets 422, not 403 — standard framework ordering, no existence oracle, role-before-DB-lookup holds.
