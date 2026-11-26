@@ -1,7 +1,17 @@
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CHECK_TIMEOUT_S = 2.0
 S3_IO_TIMEOUT_S = 30.0
+# Spec defaults; the chunker imports these so the window has one source.
+DEFAULT_CHUNK_TOKENS = 600
+DEFAULT_OVERLAP_TOKENS = 80
+
+
+def validate_chunk_window(chunk_tokens: int, overlap_tokens: int) -> None:
+    """The one window rule, shared by Settings and the pure chunker."""
+    if chunk_tokens <= 0 or not 0 <= overlap_tokens < chunk_tokens:
+        raise ValueError("require chunk_tokens > 0 and 0 <= overlap_tokens < chunk_tokens")
 
 
 class Settings(BaseSettings):
@@ -26,4 +36,11 @@ class Settings(BaseSettings):
     s3_bucket: str = "rag-documents"
     s3_region: str = "us-east-1"
     max_upload_mb: int = 25
+    chunk_tokens: int = DEFAULT_CHUNK_TOKENS
+    chunk_overlap_tokens: int = DEFAULT_OVERLAP_TOKENS
     log_level: str = "INFO"
+
+    @model_validator(mode="after")
+    def _check_chunk_window(self) -> "Settings":
+        validate_chunk_window(self.chunk_tokens, self.chunk_overlap_tokens)
+        return self

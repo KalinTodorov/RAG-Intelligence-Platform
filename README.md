@@ -75,6 +75,26 @@ requires a comma-separated `allowed_principals` list), and poll `GET /v1/jobs/{j
 Without a valid token every `/v1` route returns 401; until `JWT_PUBLIC_KEY` is set the API
 fails closed. A real IdP's public key can replace the demo key with zero code changes.
 
+### Parsing and chunking
+
+Parsers and the chunker are pure functions (`app/parsers.py`, `app/chunker.py`): bytes in,
+page/heading-preserving blocks out, then structure-first chunks (sections are never crossed;
+within a section, token-size windows with overlap). `CHUNK_TOKENS` / `CHUNK_OVERLAP_TOKENS`
+(defaults 600 / 80 ≈ 13%) are env-configurable. Reasoned trade-offs:
+
+- **Token counts are a local word/punctuation approximation**, not a BPE tokenizer — tiktoken
+  downloads encoding files at runtime, which would break the offline, deterministic test seam.
+- **PDF headings are a font heuristic** (noticeably larger than the body font, or bold
+  ALL-CAPS). Bold title-case headings at body size are missed; wrapped lines merge into
+  paragraphs by vertical gap. HTML/DOCX carry no stored pagination, so their blocks report
+  page 1; TXT pages split on form feeds and headings are ATX markers or short letters-only
+  ALL-CAPS lines (amount/ticker lines can't fabricate sections).
+- **HTML captures residual text** outside block tags (bare `div`/`font` content, routine in
+  EDGAR filings) so no passage is silently dropped.
+
+Parser fixtures (one per type) are committed under `tests/fixtures/parsers/` and regenerable
+with `uv run python scripts/make_parser_fixtures.py`.
+
 ### Demo personas
 
 Two tenants, five personas (fixed UUIDs in [`app/personas.py`](app/personas.py), shared by the
@@ -139,8 +159,8 @@ as its tests land.
 | ------ | ---------------------------------- | ---- |
 | 01     | walking skeleton                   | 50%  |
 | 02     | identity + data foundation         | 60%  |
-| 03     | upload tracer (current)            | 65%  |
-| 04     | parsers + chunker                  | 70%  |
+| 03     | upload tracer                      | 65%  |
+| 04     | parsers + chunker (current)        | 70%  |
 | 05     | embed + persist + retry            | 72%  |
 | 06     | retrieval ACL + RRF                | 75%  |
 | 07     | grounded answers                   | 78%  |
