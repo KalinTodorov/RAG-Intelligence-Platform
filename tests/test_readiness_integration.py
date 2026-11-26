@@ -1,35 +1,21 @@
 """Seam 1 integration: readiness against real Postgres, Redis, and S3 (testcontainers).
 
-Image pins are read from docker-compose.yml so tests exercise exactly the stack
-a reviewer runs — one source of truth for versions.
+Image pins come from docker-compose.yml via the shared conftest fixtures; the
+database is migrated and the app connects as the non-owner role, like production.
 """
 
 import time
 from collections.abc import Iterator
-from pathlib import Path
 
 import httpx
 import pytest
-import yaml
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from testcontainers.core.container import DockerContainer
-from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
 from app.config import Settings
 from app.main import create_app
-
-
-@pytest.fixture(scope="session")
-def compose_images() -> dict[str, str]:
-    compose_path = Path(__file__).resolve().parents[1] / "docker-compose.yml"
-    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
-    return {
-        name: service["image"]
-        for name, service in compose["services"].items()
-        if "image" in service
-    }
 
 
 def _wait_for_s3(endpoint_url: str, timeout_s: float = 120.0) -> None:
@@ -44,9 +30,8 @@ def _wait_for_s3(endpoint_url: str, timeout_s: float = 120.0) -> None:
 
 
 @pytest.fixture(scope="session")
-def stack_settings(compose_images: dict[str, str]) -> Iterator[Settings]:
+def stack_settings(db_settings: Settings, compose_images: dict[str, str]) -> Iterator[Settings]:
     with (
-        PostgresContainer(compose_images["postgres"]) as pg,
         RedisContainer(compose_images["redis"]) as redis,
         DockerContainer(compose_images["seaweedfs"])
         .with_command("server -s3 -dir=/data")
@@ -54,11 +39,13 @@ def stack_settings(compose_images: dict[str, str]) -> Iterator[Settings]:
     ):
         s3_endpoint = f"http://{s3.get_container_host_ip()}:{s3.get_exposed_port(8333)}"
         _wait_for_s3(s3_endpoint)
-        _, _, pg_rest = pg.get_connection_url().partition("://")
-        yield Settings(
-            database_url=f"postgresql+asyncpg://{pg_rest}",
-            redis_url=f"redis://{redis.get_container_host_ip()}:{redis.get_exposed_port(6379)}/0",
-            s3_endpoint_url=s3_endpoint,
+        yield db_settings.model_copy(
+            update={
+                "redis_url": (
+                    f"redis://{redis.get_container_host_ip()}:{redis.get_exposed_port(6379)}/0"
+                ),
+                "s3_endpoint_url": s3_endpoint,
+            }
         )
 
 
@@ -98,10 +85,10 @@ async def test_readyz_reports_unhealthy_when_dependency_down(
     assert all(ok == "ok" for name, ok in body["checks"].items() if name != check_name)
 
 
-async def test_pgvector_meets_minimum_version(stack_settings: Settings) -> None:
+async def test_pgvector_meets_minimum_version(db_settings: Settings) -> None:
     # Infrastructure capability check on the pinned image (ticket acceptance),
     # not a behavior test — the seam-4 reservation is about RLS behavior tests.
-    engine = create_async_engine(stack_settings.database_url)
+    engine = create_async_engine(db_settings.migration_database_url)
     try:
         async with engine.begin() as conn:
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))

@@ -16,6 +16,9 @@ dependencies = [
     "redis>=5.2",
     "arq>=0.26",
     "aioboto3>=13.2",
+    "alembic>=1.20.1",
+    "pyjwt[crypto]>=2.15.1",
+    "pgvector>=0.5.1",
 ]
 
 [dependency-groups]
@@ -46,11 +49,14 @@ addopts = "-ra"
 
 [tool.coverage.run]
 source = ["app"]
+# SQLAlchemy async bridges through greenlets; without this the tracer
+# misattributes lines across greenlet switches (phantom misses in handlers).
+concurrency = ["greenlet"]
 
 [tool.coverage.report]
 # Coverage ratchet: starts low at the walking skeleton (ticket 01) and rises
 # ticket by ticket to 85 at acceptance. See README "Coverage ratchet".
-fail_under = 50
+fail_under = 60
 show_missing = true
 
 [tool.mypy]
@@ -73,4 +79,6 @@ line-ending = "lf"
 select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC", "S", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+# S105/S603: test literals ("not.a.jwt", persona keys) and subprocess calls to
+# this repo's own scripts are not secrets or untrusted input.
+"tests/**" = ["S101", "S105", "S603"]

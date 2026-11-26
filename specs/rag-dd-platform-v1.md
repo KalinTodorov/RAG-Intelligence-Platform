@@ -1,7 +1,7 @@
 # Spec: RAG Intelligence Platform — Due-Diligence Assistant
 
 SPEC_ID: rag-dd-platform
-VERSION: 1.2 (v1.1 plus ticket-01 object-store amendment: SeaweedFS replaces MinIO)
+VERSION: 1.3 (v1.2 plus ticket-02 RLS refinement: NULLIF-wrapped tenant setting)
 STATUS: ready-for-agent
 DATE: 2026-11-26
 LANGUAGE: Python 3.12
@@ -14,6 +14,13 @@ LANGUAGE: Python 3.12
 > (Docker Hub repos deleted; quay.io pulls return 401). The object store is now SeaweedFS
 > (`chrislusf/seaweedfs`, S3 API via `weed server -s3`). The application contract is unchanged:
 > S3 via aioboto3, provider-neutral `S3_*` environment variables, bucket ensured at app startup.
+
+> Refinement (2026-11-26, ticket 02, found by the mandated first test): after a
+> transaction-local `set_config` reverts, Postgres keeps a defined placeholder for the custom
+> GUC, so `current_setting('app.tenant_id', true)` reads `''` (not NULL) on a reused pooled
+> connection. The RLS policy expression is therefore
+> `NULLIF(current_setting('app.tenant_id', true), '')::uuid` — a bare `::uuid` cast would
+> error on `''` instead of failing closed. All other amendment-1 properties are unchanged.
 
 ## Problem Statement
 
@@ -181,7 +188,8 @@ walkthrough that performs the security story end-to-end in one command.
    post-filtering alone is never acceptable. Predicate shape: tenant match AND (visibility =
    'tenant' OR allowed_principals overlaps the caller's principal array).
 2. Postgres RLS as backstop, hardened per amendment: policy expression uses
-   current_setting('app.tenant_id', true)::uuid (missing-ok → NULL → zero rows, fail closed);
+   NULLIF(current_setting('app.tenant_id', true), '')::uuid (missing-ok; both NULL and the
+   post-revert '' placeholder → zero rows, fail closed — see ticket-02 refinement);
    FORCE ROW LEVEL SECURITY on documents and chunks; policies include WITH CHECK; the app
    connects as a dedicated non-owner role; migrations run as the owner role; tenant setting is
    transaction-local.

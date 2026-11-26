@@ -8,8 +8,10 @@ cost: local models via Ollama, self-hosted observability, committed fixture docu
 Spec of record: [`specs/rag-dd-platform-v1.md`](specs/rag-dd-platform-v1.md).
 Ticket board: [`.scratch/rag-dd-platform/issues/`](.scratch/rag-dd-platform/issues/).
 
-**Status:** walking skeleton (ticket 01). Ingestion, retrieval, generation, and evaluation land
-in subsequent tickets.
+**Status:** identity + data foundation (ticket 02). The migrated schema (tenants, documents,
+chunks, ingestion jobs) exists with hardened row-level security, RS256 auth builds the caller's
+principal set, and `GET /v1/documents` proves the tenant + per-document ACL chain. Ingestion,
+retrieval, generation, and evaluation land in subsequent tickets.
 
 ## Quickstart (reviewer path)
 
@@ -23,6 +25,7 @@ This starts:
 
 | Service    | Image                          | Purpose                                    |
 | ---------- | ------------------------------ | ------------------------------------------ |
+| `migrate`  | same image, one-shot           | ensures the app role, runs Alembic as owner |
 | `api`      | built from this repo           | FastAPI service (`:8000`)                  |
 | `worker`   | same image, ARQ entrypoint     | ingestion worker (stub at this ticket)     |
 | `postgres` | `pgvector/pgvector:0.8.0-pg16` | PostgreSQL 16 + pgvector 0.8               |
@@ -48,6 +51,51 @@ docker compose -f docker-compose.yml -f docker-compose.cpu.yml up --build
 
 Configuration is environment-only; see [`.env.example`](.env.example) for the variables and
 their local defaults.
+
+### Identity setup (demo tokens)
+
+The API verifies RS256 JWTs only — it never holds signing power. Generate the demo keypair,
+seed the tenants, and mint a persona token:
+
+```bash
+uv sync                                # host tooling for the demo scripts
+cp .env.example .env                   # Windows: copy .env.example .env
+uv run python scripts/setup_keys.py    # keypair into keys/ (git-ignored); JWT_PUBLIC_KEY -> .env
+docker compose up --build -d           # (re)start so the api picks up JWT_PUBLIC_KEY
+uv run python scripts/seed.py          # migrate + two demo tenants (idempotent)
+uv run python scripts/mint_token.py --persona member-a
+```
+
+Paste the printed token into Swagger's **Authorize** dialog (`Bearer <token>`), then call
+`GET /v1/documents`. Without a valid token every `/v1` route returns 401; until
+`JWT_PUBLIC_KEY` is set the API fails closed. A real IdP's public key can replace the demo
+key with zero code changes.
+
+### Demo personas
+
+Two tenants, five personas (fixed UUIDs in [`app/personas.py`](app/personas.py), shared by the
+seed script, mint CLI, tests, and the later demo walkthrough). Personas are JWT claim sets —
+there is no users table and no identity provider.
+
+| Persona    | Tenant | Role   | Groups                          | Sees restricted demo docs |
+| ---------- | ------ | ------ | ------------------------------- | ------------------------- |
+| `admin-a`  | A      | admin  | `deal-team`                     | no (principal-scoped)     |
+| `member-a` | A      | member | `research`                      | no                        |
+| `insider`  | A      | member | `research`, `deal-confidential` | **yes**                   |
+| `outsider` | A      | member | `research`                      | no                        |
+| `user-b`   | B      | member | `research`                      | nothing of tenant A       |
+
+### Database roles and RLS
+
+Migrations run as the **owner** role (`POSTGRES_USER`); the application connects as `rag_app`,
+a dedicated non-owner role that owns nothing and has no `BYPASSRLS`. `documents` and `chunks`
+have `FORCE ROW LEVEL SECURITY` with a tenant policy keyed on the transaction-local
+`app.tenant_id` setting (`set_config(..., true)` inside each request transaction). An unset
+setting yields **zero rows, never an error** — the policy uses
+`NULLIF(current_setting('app.tenant_id', true), '')::uuid` because Postgres keeps a defined
+placeholder (`''`, not NULL) for custom GUCs after a transaction-local set reverts on a pooled
+connection. RLS is the tenant-level backstop; the per-document ACL predicate lives in the
+query's `WHERE` clause (see `app/acl.py`).
 
 ## Development
 
@@ -86,8 +134,8 @@ as its tests land.
 
 | Ticket | Scope                              | Gate |
 | ------ | ---------------------------------- | ---- |
-| 01     | walking skeleton (this ticket)     | 50%  |
-| 02     | identity + data foundation         | 60%  |
+| 01     | walking skeleton                   | 50%  |
+| 02     | identity + data foundation (current) | 60%  |
 | 03     | upload tracer                      | 65%  |
 | 04     | parsers + chunker                  | 70%  |
 | 05     | embed + persist + retry            | 72%  |

@@ -10,11 +10,17 @@ from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
 from app.config import CHECK_TIMEOUT_S, Settings
+from app.documents import router as documents_router
 from app.health import router as health_router
 from app.logging import configure_logging
 from app.object_store import ensure_bucket
 
 logger = structlog.get_logger()
+
+
+def _tenant_field(request: Request) -> dict[str, str]:
+    tenant_id: str | None = getattr(request.state, "tenant_id", None)
+    return {"tenant_id": tenant_id} if tenant_id else {}
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -33,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="rag-dd-platform", lifespan=lifespan)
     app.include_router(health_router)
+    app.include_router(documents_router)
 
     @app.middleware("http")
     async def request_context(request: Request, call_next: RequestResponseEndpoint) -> Response:
@@ -48,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 path=request.url.path,
                 status_code=500,
                 duration_ms=round((time.perf_counter() - started) * 1000, 2),
+                **_tenant_field(request),
             )
             structlog.contextvars.clear_contextvars()
             raise
@@ -57,6 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             path=request.url.path,
             status_code=response.status_code,
             duration_ms=round((time.perf_counter() - started) * 1000, 2),
+            **_tenant_field(request),
         )
         structlog.contextvars.clear_contextvars()
         response.headers["X-Request-ID"] = request_id
