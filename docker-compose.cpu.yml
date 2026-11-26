@@ -1,0 +1,8 @@
+# CPU-only override for machines without an NVIDIA GPU:
+#   docker compose -f docker-compose.yml -f docker-compose.cpu.yml up --build
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices: []
