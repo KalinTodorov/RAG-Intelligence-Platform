@@ -56,15 +56,21 @@ uv run mypy                      # typecheck (app/ only)
 uv run pytest --cov=app --cov-report=term-missing   # tests + coverage gate
 ```
 
-These are the exact commands CI runs (`.github/workflows/ci.yml`). Integration tests use
+These are the commands CI runs (`.github/workflows/ci.yml`); CI additionally writes an XML
+coverage report. Integration tests use
 [testcontainers](https://testcontainers.com/) — a running Docker daemon is required locally
 and in CI; CI never needs Ollama or a GPU (deterministic fake providers land with the provider
 ticket).
 
 Test seams (fixed by the spec): HTTP API boundary via httpx ASGI transport against real
-Postgres/Redis/MinIO is primary; the ARQ job callable is invoked directly for worker-only
+Postgres/Redis/SeaweedFS is primary; the ARQ job callable is invoked directly for worker-only
 behavior; pure domain functions get unit/property tests; direct SQL is reserved for the RLS
 backstop.
+
+Logging: every line is structlog JSON. Request lines carry a `request_id` (also returned as
+`X-Request-ID`); startup and worker lines are context-free until ingestion jobs land
+(ticket 03+), when job lines will carry job context. No document text or prompts are ever
+logged.
 
 ## Coverage ratchet
 

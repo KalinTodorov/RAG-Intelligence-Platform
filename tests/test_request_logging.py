@@ -25,3 +25,25 @@ async def test_request_logs_are_json_with_request_id(capsys: CaptureFixture[str]
         entry.get("event") == "http_request" and entry.get("status_code") == 200
         for entry in entries
     )
+
+
+async def test_failed_request_still_logs_with_request_id(capsys: CaptureFixture[str]) -> None:
+    app = create_app()
+
+    @app.get("/boom")
+    async def boom() -> None:
+        raise RuntimeError("boom")
+
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/boom")
+
+    assert response.status_code == 500
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    entries = [json.loads(line) for line in lines]
+    assert any(
+        entry.get("event") == "http_request"
+        and entry.get("status_code") == 500
+        and entry.get("request_id")
+        for entry in entries
+    )

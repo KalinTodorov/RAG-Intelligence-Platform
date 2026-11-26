@@ -1,10 +1,16 @@
-"""Seam 1 integration: readiness against real Postgres, Redis, and S3 (testcontainers)."""
+"""Seam 1 integration: readiness against real Postgres, Redis, and S3 (testcontainers).
+
+Image pins are read from docker-compose.yml so tests exercise exactly the stack
+a reviewer runs — one source of truth for versions.
+"""
 
 import time
 from collections.abc import Iterator
+from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from testcontainers.core.container import DockerContainer
@@ -14,9 +20,16 @@ from testcontainers.redis import RedisContainer
 from app.config import Settings
 from app.main import create_app
 
-POSTGRES_IMAGE = "pgvector/pgvector:0.8.0-pg16"
-REDIS_IMAGE = "redis:7.4-alpine"
-SEAWEEDFS_IMAGE = "chrislusf/seaweedfs:4.55"
+
+@pytest.fixture(scope="session")
+def compose_images() -> dict[str, str]:
+    compose_path = Path(__file__).resolve().parents[1] / "docker-compose.yml"
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    return {
+        name: service["image"]
+        for name, service in compose["services"].items()
+        if "image" in service
+    }
 
 
 def _wait_for_s3(endpoint_url: str, timeout_s: float = 120.0) -> None:
@@ -31,11 +44,11 @@ def _wait_for_s3(endpoint_url: str, timeout_s: float = 120.0) -> None:
 
 
 @pytest.fixture(scope="session")
-def stack_settings() -> Iterator[Settings]:
+def stack_settings(compose_images: dict[str, str]) -> Iterator[Settings]:
     with (
-        PostgresContainer(POSTGRES_IMAGE) as pg,
-        RedisContainer(REDIS_IMAGE) as redis,
-        DockerContainer(SEAWEEDFS_IMAGE)
+        PostgresContainer(compose_images["postgres"]) as pg,
+        RedisContainer(compose_images["redis"]) as redis,
+        DockerContainer(compose_images["seaweedfs"])
         .with_command("server -s3 -dir=/data")
         .with_exposed_ports(8333) as s3,
     ):
@@ -86,6 +99,8 @@ async def test_readyz_reports_unhealthy_when_dependency_down(
 
 
 async def test_pgvector_meets_minimum_version(stack_settings: Settings) -> None:
+    # Infrastructure capability check on the pinned image (ticket acceptance),
+    # not a behavior test — the seam-4 reservation is about RLS behavior tests.
     engine = create_async_engine(stack_settings.database_url)
     try:
         async with engine.begin() as conn:
