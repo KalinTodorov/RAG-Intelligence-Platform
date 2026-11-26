@@ -36,6 +36,12 @@ MinIO withdrew its public Docker images in 2026; the app's S3 contract (aioboto3
 
 First start downloads ~5 GB of models; afterwards everything is offline.
 
+No NVIDIA GPU? Use the CPU override (slower generation, everything else identical):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.cpu.yml up --build
+```
+
 - Liveness: `GET http://localhost:8000/healthz`
 - Readiness (DB + Redis + object store): `GET http://localhost:8000/readyz`
 - Swagger UI: `http://localhost:8000/docs`

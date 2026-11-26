@@ -101,10 +101,12 @@ services:
     image: ollama/ollama:0.40.18
     user: "1000:1000"
     environment:
-      OLLAMA_MODELS: /models
+      OLLAMA_MODELS: /tmp/models
       HOME: /tmp
     volumes:
-      - ollama_models:/models
+      # Mounted at /tmp (mode 1777 in the image) so the fresh named volume
+      # inherits world-writable permissions and the non-root server can write.
+      - ollama_models:/tmp
     ports:
       - "${OLLAMA_PORT:-11434}:11434"
     deploy:
