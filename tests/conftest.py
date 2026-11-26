@@ -5,20 +5,31 @@ single source of truth for image versions.
 """
 
 import asyncio
-from collections.abc import Callable, Iterator
+import time
+from collections.abc import AsyncIterator, Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
+import httpx
+import jwt
 import pytest
 import yaml
 from alembic.config import Config
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from testcontainers.core.container import DockerContainer
 from testcontainers.postgres import PostgresContainer
+from testcontainers.redis import RedisContainer
 
 from alembic import command
 from app.config import Settings
 from app.db.bootstrap import APP_DB_ROLE, ensure_app_role
+from app.db.models import Tenant
+from app.main import create_app
+from app.personas import PERSONAS, TENANT_A_ID, TENANT_A_NAME, TENANT_B_ID, TENANT_B_NAME
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 APP_DB_PASSWORD = "rag_app"
@@ -92,3 +103,104 @@ def db_settings(pg_owner_url: str) -> Iterator[Settings]:
         database_url=f"postgresql+asyncpg://{APP_DB_ROLE}:{APP_DB_PASSWORD}@{host_port}/{dbname}",
         migration_database_url=pg_owner_url,
     )
+
+
+def _wait_for_s3(endpoint_url: str, timeout_s: float = 120.0) -> None:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            httpx.get(endpoint_url + "/", timeout=2.0)
+            return
+        except httpx.TransportError:
+            time.sleep(0.5)
+    raise TimeoutError(f"S3 store at {endpoint_url} did not become ready")
+
+
+@pytest.fixture(scope="session")
+def stack_settings(db_settings: Settings, compose_images: dict[str, str]) -> Iterator[Settings]:
+    """Full dependency stack: migrated Postgres plus real Redis and S3 store."""
+    with (
+        RedisContainer(compose_images["redis"]) as redis,
+        DockerContainer(compose_images["seaweedfs"])
+        .with_command("server -s3 -dir=/data")
+        .with_exposed_ports(8333) as s3,
+    ):
+        s3_endpoint = f"http://{s3.get_container_host_ip()}:{s3.get_exposed_port(8333)}"
+        _wait_for_s3(s3_endpoint)
+        yield db_settings.model_copy(
+            update={
+                "redis_url": (
+                    f"redis://{redis.get_container_host_ip()}:{redis.get_exposed_port(6379)}/0"
+                ),
+                "s3_endpoint_url": s3_endpoint,
+            }
+        )
+
+
+def token_for(persona_key: str, private_pem: str, **overrides: object) -> str:
+    persona = PERSONAS[persona_key]
+    claims: dict[str, object] = {
+        "sub": persona.sub,
+        "tenant_id": str(persona.tenant_id),
+        "groups": list(persona.groups),
+        "role": persona.role,
+        "exp": datetime.now(UTC) + timedelta(hours=1),
+    }
+    claims.update(overrides)
+    return jwt.encode(claims, private_pem, algorithm="RS256")
+
+
+async def post_upload(
+    client: httpx.AsyncClient,
+    token: str,
+    *,
+    content: bytes | None = None,
+    filename: str = "memo.txt",
+    **fields: str,
+) -> httpx.Response:
+    return await client.post(
+        "/v1/documents",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"file": (filename, content if content is not None else uuid4().hex.encode())},
+        data=fields,
+    )
+
+
+@pytest.fixture(scope="session")
+def tenants(db_settings: Settings) -> Iterator[None]:
+    """The two demo tenants (fixed persona UUIDs), seeded idempotently."""
+
+    async def _seed() -> None:
+        engine = create_async_engine(db_settings.migration_database_url)
+        try:
+            async with AsyncSession(engine) as session, session.begin():
+                for tenant_id, name in (
+                    (TENANT_A_ID, TENANT_A_NAME),
+                    (TENANT_B_ID, TENANT_B_NAME),
+                ):
+                    await session.execute(
+                        pg_insert(Tenant)
+                        .values(id=tenant_id, name=name)
+                        .on_conflict_do_nothing(index_elements=[Tenant.id])
+                    )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_seed())
+    yield
+
+
+@pytest.fixture
+def upload_settings(
+    stack_settings: Settings, jwt_keypair: tuple[str, str], tenants: None
+) -> Settings:
+    return stack_settings.model_copy(update={"jwt_public_key": jwt_keypair[1]})
+
+
+@pytest.fixture
+async def client(upload_settings: Settings, tenants: None) -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app(upload_settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+            yield c

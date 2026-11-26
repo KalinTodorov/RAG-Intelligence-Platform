@@ -8,10 +8,13 @@ cost: local models via Ollama, self-hosted observability, committed fixture docu
 Spec of record: [`specs/rag-dd-platform-v1.md`](specs/rag-dd-platform-v1.md).
 Ticket board: [`.scratch/rag-dd-platform/issues/`](.scratch/rag-dd-platform/issues/).
 
-**Status:** identity + data foundation (ticket 02). The migrated schema (tenants, documents,
-chunks, ingestion jobs) exists with hardened row-level security, RS256 auth builds the caller's
-principal set, and `GET /v1/documents` proves the tenant + per-document ACL chain. Ingestion,
-retrieval, generation, and evaluation land in subsequent tickets.
+**Status:** upload tracer (ticket 03). `POST /v1/documents` accepts multipart uploads
+(202 + document/job ids, no inline parsing), stores the raw file in the object store keyed by
+tenant + document id, and enqueues an ARQ job; the worker runs a stub lifecycle
+pending → processing → ready, observable via `GET /v1/jobs/{id}` (tenant + document-visibility
+checked — the jobs table has no RLS). Per-tenant SHA-256 dedup reuses a document only for
+authorized callers; unauthorized duplicates get a generic 409 and uploads never widen an ACL.
+Real parsing/chunking/embedding, retrieval, generation, and evaluation land in subsequent tickets.
 
 ## Quickstart (reviewer path)
 
@@ -27,7 +30,7 @@ This starts:
 | ---------- | ------------------------------ | ------------------------------------------ |
 | `migrate`  | same image, one-shot           | ensures the app role, runs Alembic as owner |
 | `api`      | built from this repo           | FastAPI service (`:8000`)                  |
-| `worker`   | same image, ARQ entrypoint     | ingestion worker (stub at this ticket)     |
+| `worker`   | same image, ARQ entrypoint     | ingestion worker (stub pipeline until tickets 04–05) |
 | `postgres` | `pgvector/pgvector:0.8.0-pg16` | PostgreSQL 16 + pgvector 0.8               |
 | `redis`    | `redis:7.4-alpine`             | ARQ job queue                              |
 | `seaweedfs` | `chrislusf/seaweedfs:4.55`    | S3-compatible object store (`:8333`)       |
@@ -67,9 +70,10 @@ uv run python scripts/mint_token.py --persona member-a
 ```
 
 Paste the printed token into Swagger's **Authorize** dialog (`Bearer <token>`), then call
-`GET /v1/documents`. Without a valid token every `/v1` route returns 401; until
-`JWT_PUBLIC_KEY` is set the API fails closed. A real IdP's public key can replace the demo
-key with zero code changes.
+`GET /v1/documents`, upload a file with `POST /v1/documents` (multipart; `visibility=restricted`
+requires a comma-separated `allowed_principals` list), and poll `GET /v1/jobs/{job_id}`.
+Without a valid token every `/v1` route returns 401; until `JWT_PUBLIC_KEY` is set the API
+fails closed. A real IdP's public key can replace the demo key with zero code changes.
 
 ### Demo personas
 
@@ -122,9 +126,8 @@ behavior; pure domain functions get unit/property tests; direct SQL is reserved 
 backstop.
 
 Logging: every line is structlog JSON. Request lines carry a `request_id` (also returned as
-`X-Request-ID`); startup and worker lines are context-free until ingestion jobs land
-(ticket 03+), when job lines will carry job context. No document text or prompts are ever
-logged.
+`X-Request-ID`); worker job lines carry `job_id`, `tenant_id`, and `document_id`. No document
+text or prompts are ever logged.
 
 ## Coverage ratchet
 
@@ -135,8 +138,8 @@ as its tests land.
 | Ticket | Scope                              | Gate |
 | ------ | ---------------------------------- | ---- |
 | 01     | walking skeleton                   | 50%  |
-| 02     | identity + data foundation (current) | 60%  |
-| 03     | upload tracer                      | 65%  |
+| 02     | identity + data foundation         | 60%  |
+| 03     | upload tracer (current)            | 65%  |
 | 04     | parsers + chunker                  | 70%  |
 | 05     | embed + persist + retry            | 72%  |
 | 06     | retrieval ACL + RRF                | 75%  |

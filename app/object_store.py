@@ -13,7 +13,9 @@ logger = structlog.get_logger()
 
 
 @asynccontextmanager
-async def s3_client(settings: Settings) -> AsyncIterator[Any]:
+async def s3_client(settings: Settings, timeout_s: float = CHECK_TIMEOUT_S) -> AsyncIterator[Any]:
+    """Health checks use the short default; data paths pass a longer timeout
+    (a cold object store can take seconds to accept its first write)."""
     session = aioboto3.Session()
     async with session.client(
         "s3",
@@ -22,8 +24,8 @@ async def s3_client(settings: Settings) -> AsyncIterator[Any]:
         aws_secret_access_key=settings.s3_secret_access_key,
         region_name=settings.s3_region,
         config=BotoConfig(
-            connect_timeout=CHECK_TIMEOUT_S,
-            read_timeout=CHECK_TIMEOUT_S,
+            connect_timeout=timeout_s,
+            read_timeout=timeout_s,
             retries={"max_attempts": 1},
         ),
     ) as client:

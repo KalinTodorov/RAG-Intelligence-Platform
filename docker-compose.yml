@@ -10,6 +10,7 @@ x-app-env: &app-env
   S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-local-dev}
   S3_BUCKET: ${S3_BUCKET:-rag-documents}
   S3_REGION: ${S3_REGION:-us-east-1}
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 x-owner-env: &owner-env

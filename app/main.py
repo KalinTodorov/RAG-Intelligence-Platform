@@ -12,6 +12,7 @@ from starlette.responses import Response
 from app.config import CHECK_TIMEOUT_S, Settings
 from app.documents import router as documents_router
 from app.health import router as health_router
+from app.jobs import router as jobs_router
 from app.logging import configure_logging
 from app.object_store import ensure_bucket
 
@@ -40,6 +41,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="rag-dd-platform", lifespan=lifespan)
     app.include_router(health_router)
     app.include_router(documents_router)
+    app.include_router(jobs_router)
 
     @app.middleware("http")
     async def request_context(request: Request, call_next: RequestResponseEndpoint) -> Response:

@@ -1,25 +1,37 @@
-"""Narrow document listing proving the identity → tenant → ACL chain.
+"""Document upload and listing.
 
-RLS is tenant-only, so the per-document ACL predicate is applied here too —
-without it, members would see restricted titles.
+Listing: RLS is tenant-only, so the per-document ACL predicate is applied here
+too — without it, members would see restricted titles.
+
+Upload (spec ingestion flow): validation → SHA-256 → per-tenant dedup → object
+store → document + job rows → enqueue → 202. No parsing in the request. Dedup
+reuses an existing document only for authorized callers and never touches its
+ACL; unauthorized duplicates get a generic 409 with no id or title.
 """
 
+import hashlib
 from datetime import datetime
-from typing import Annotated
-from uuid import UUID
+from pathlib import Path
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Request
+from arq.connections import RedisSettings, create_pool
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.acl import acl_predicate
 from app.auth import get_caller
-from app.db.models import Document
+from app.config import S3_IO_TIMEOUT_S, Settings
+from app.db.models import Document, IngestionJob
 from app.db.session import tenant_session
+from app.object_store import s3_client
 from app.security import Caller
 
 router = APIRouter(prefix="/v1/documents", tags=["documents"])
+
+SUPPORTED_EXTENSIONS = frozenset({".pdf", ".html", ".htm", ".docx", ".txt"})
 
 
 class DocumentSummary(BaseModel):
@@ -30,6 +42,113 @@ class DocumentSummary(BaseModel):
     visibility: str
     status: str
     created_at: datetime
+
+
+class UploadAccepted(BaseModel):
+    document_id: UUID
+    job_id: UUID
+    status: str
+
+
+async def _enqueue_ingest(settings: Settings, job_id: UUID) -> None:
+    try:
+        async with await create_pool(RedisSettings.from_dsn(settings.redis_url)) as pool:
+            await pool.enqueue_job("ingest_document", str(job_id))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="ingestion queue unavailable") from exc
+
+
+@router.post("", status_code=202)
+async def upload_document(
+    request: Request,
+    caller: Annotated[Caller, Depends(get_caller)],
+    file: Annotated[UploadFile, File()],
+    title: Annotated[str | None, Form()] = None,
+    visibility: Annotated[Literal["tenant", "restricted"], Form()] = "tenant",
+    allowed_principals: Annotated[str | None, Form()] = None,
+) -> UploadAccepted:
+    """Multipart upload; allowed_principals is a comma-separated principal list."""
+    settings: Settings = request.app.state.settings
+    engine: AsyncEngine = request.app.state.engine
+
+    principals = [p.strip() for p in (allowed_principals or "").split(",") if p.strip()]
+    if visibility == "restricted" and not principals:
+        raise HTTPException(
+            status_code=422, detail="allowed_principals is required for restricted visibility"
+        )
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in SUPPORTED_EXTENSIONS:
+        raise HTTPException(
+            status_code=415, detail="unsupported file type; supported: pdf, html, docx, txt"
+        )
+    limit = settings.max_upload_mb * 1024 * 1024
+    content = await file.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(
+            status_code=413, detail=f"file exceeds MAX_UPLOAD_MB={settings.max_upload_mb}"
+        )
+    content_hash = hashlib.sha256(content).hexdigest()
+
+    enqueue = False
+    async with tenant_session(engine, caller.tenant_id) as session:
+        existing = (
+            await session.execute(
+                select(Document).where(
+                    Document.tenant_id == caller.tenant_id,
+                    Document.content_hash == content_hash,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            authorized = (
+                await session.execute(
+                    select(Document.id).where(
+                        Document.id == existing.id,
+                        acl_predicate(Document, caller.tenant_id, caller.principals),
+                    )
+                )
+            ).scalar_one_or_none()
+            if authorized is None:
+                raise HTTPException(
+                    status_code=409, detail="a document with this content already exists"
+                )
+            job = (
+                await session.execute(
+                    select(IngestionJob)
+                    .where(IngestionJob.document_id == existing.id)
+                    .order_by(IngestionJob.created_at.desc(), IngestionJob.id.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if job is None:
+                job = IngestionJob(document_id=existing.id, tenant_id=caller.tenant_id)
+                session.add(job)
+                await session.flush()
+                enqueue = True
+            document_id, job_id, status = existing.id, job.id, job.status
+        else:
+            document_id = uuid4()
+            storage_key = f"{caller.tenant_id}/{document_id}{suffix}"
+            async with s3_client(settings, timeout_s=S3_IO_TIMEOUT_S) as s3:
+                await s3.put_object(Bucket=settings.s3_bucket, Key=storage_key, Body=content)
+            document = Document(
+                id=document_id,
+                tenant_id=caller.tenant_id,
+                title=title or file.filename or "untitled",
+                content_hash=content_hash,
+                visibility=visibility,
+                allowed_principals=principals,
+                storage_key=storage_key,
+            )
+            job = IngestionJob(document_id=document_id, tenant_id=caller.tenant_id)
+            session.add_all([document, job])
+            await session.flush()
+            job_id, status = job.id, job.status
+            enqueue = True
+
+    if enqueue:
+        await _enqueue_ingest(settings, job_id)
+    return UploadAccepted(document_id=document_id, job_id=job_id, status=status)
 
 
 @router.get("")

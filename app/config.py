@@ -1,6 +1,7 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CHECK_TIMEOUT_S = 2.0
+S3_IO_TIMEOUT_S = 30.0
 
 
 class Settings(BaseSettings):
@@ -24,4 +25,5 @@ class Settings(BaseSettings):
     s3_secret_access_key: str = "local-dev"  # noqa: S105 - local-demo default, real value from env
     s3_bucket: str = "rag-documents"
     s3_region: str = "us-east-1"
+    max_upload_mb: int = 25
     log_level: str = "INFO"
