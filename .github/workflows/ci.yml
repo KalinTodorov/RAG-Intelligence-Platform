@@ -43,6 +43,8 @@ jobs:
       - run: uv sync --frozen
       # Integration tests use testcontainers; ubuntu-latest runners ship Docker.
       # No Ollama/GPU needed: the deterministic FakeEmbedder stands in for it.
+      # No Langfuse either: tracing defaults to the no-op tracer, and the span
+      # tests inject an in-memory RecordingTracer (tests/conftest.py).
       # Coverage gate lives in pyproject.toml [tool.coverage.report] fail_under
       # and ratchets up per ticket (README "Coverage ratchet").
       - run: uv run pytest --cov=app --cov-report=term-missing --cov-report=xml

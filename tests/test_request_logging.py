@@ -21,6 +21,8 @@ async def test_request_logs_are_json_with_request_id(capsys: CaptureFixture[str]
     assert lines, "expected at least one log line for the request"
     entries = [json.loads(line) for line in lines]
     assert all(entry.get("request_id") == request_id for entry in entries)
+    # trace_id correlates every line to the same id (the query trace uses it).
+    assert all(entry.get("trace_id") == request_id for entry in entries)
     assert any(
         entry.get("event") == "http_request" and entry.get("status_code") == 200
         for entry in entries

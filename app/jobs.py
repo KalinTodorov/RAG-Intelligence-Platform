@@ -31,6 +31,7 @@ class JobStatus(BaseModel):
     status: str
     attempts: int
     error: str | None
+    trace_id: str | None
     created_at: datetime
     updated_at: datetime
 

@@ -5,18 +5,22 @@ hybrid retrieval (ACL inside the SQL) → RRF → optional rerank slot → top_k
 numbered-chunk prompt → structured generation → citation verification →
 response. Empty retrieval or zero surviving citations abstains with a short
 explanation — never a guess. Provider transport failures are 503, not
-abstentions. trace_id is the request id until Langfuse tracing lands.
+abstentions.
+
+The whole flow runs inside ONE Langfuse trace whose id is the request_id
+(FR-17): auth, embed_query, retrieve_dense, retrieve_keyword, fuse, rerank
+(when enabled), generate, verify. Auth runs inside the handler — same
+get_caller path as every other endpoint — so it gets a span too.
 """
 
-from typing import Annotated
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.auth import get_caller
+from app.auth import bearer_scheme, get_caller
 from app.config import Settings
 from app.db.session import tenant_session
 from app.generation import (
@@ -27,7 +31,7 @@ from app.generation import (
 )
 from app.providers import LLM, Embedder, EmbedderError, LLMError, Reranker
 from app.retrieval import RetrievedChunk, retrieve_candidates
-from app.security import Caller
+from app.tracing import Span, Tracer
 
 router = APIRouter(prefix="/v1/query", tags=["query"])
 
@@ -61,56 +65,88 @@ class QueryResponse(BaseModel):
     trace_id: str
 
 
-def _abstain(explanation: str, trace_id: str) -> QueryResponse:
+def _abstain(root: Span, explanation: str, reason: str, trace_id: str) -> QueryResponse:
+    logger.info("query_abstained", reason=reason)
+    root.update_trace(output={"abstained": True, "reason": reason})
     return QueryResponse(answer=explanation, abstained=True, citations=[], trace_id=trace_id)
 
 
 @router.post("")
-async def query(
-    request: Request,
-    body: QueryRequest,
-    caller: Annotated[Caller, Depends(get_caller)],
-) -> QueryResponse:
+async def query(request: Request, body: QueryRequest) -> QueryResponse:
     settings: Settings = request.app.state.settings
     engine: AsyncEngine = request.app.state.engine
     embedder: Embedder = request.app.state.embedder
     llm: LLM = request.app.state.llm
     reranker: Reranker = request.app.state.reranker
+    tracer: Tracer = request.app.state.tracer
     trace_id: str = request.state.request_id
 
-    try:
-        vector = await embedder.embed_query(body.question)
-        async with tenant_session(engine, caller.tenant_id) as session:
-            candidates = await retrieve_candidates(
-                session,
-                caller.tenant_id,
-                caller.principals,
-                vector,
-                body.question,
-                candidates=settings.retrieval_candidates,
-                rrf_k=settings.rrf_k,
-                document_ids=body.document_ids,
-            )
-        chunks: list[RetrievedChunk] = [candidate.chunk for candidate in candidates]
-        if settings.rerank_enabled:
-            chunks = list(await reranker.rerank(body.question, chunks))
-        top = chunks[: body.top_k]
-        if not top:
-            logger.info("query_abstained", reason="no_sources")
-            return _abstain(NO_SOURCES, trace_id)
-        generated = await structured_generation(llm, build_prompt(body.question, top))
-    except (EmbedderError, LLMError) as exc:
-        logger.warning("query_model_unavailable", error=type(exc).__name__)
-        raise HTTPException(status_code=503, detail="model service unavailable") from exc
+    with tracer.trace(
+        trace_id=trace_id,
+        name="query",
+        input={
+            "question": body.question,
+            "top_k": body.top_k,
+            "document_ids": (
+                [str(doc_id) for doc_id in body.document_ids] if body.document_ids else None
+            ),
+        },
+    ) as root:
+        with tracer.span("auth"):
+            caller = await get_caller(request, await bearer_scheme(request))
+        root.update_trace(
+            user_id=caller.sub,
+            tags=[f"tenant:{caller.tenant_id}"],
+            metadata={"tenant_id": str(caller.tenant_id)},
+        )
+        try:
+            with tracer.span("embed_query"):
+                vector = await embedder.embed_query(body.question)
+            async with tenant_session(engine, caller.tenant_id) as session:
+                candidates = await retrieve_candidates(
+                    session,
+                    caller.tenant_id,
+                    caller.principals,
+                    vector,
+                    body.question,
+                    candidates=settings.retrieval_candidates,
+                    rrf_k=settings.rrf_k,
+                    document_ids=body.document_ids,
+                    tracer=tracer,
+                )
+            chunks: list[RetrievedChunk] = [candidate.chunk for candidate in candidates]
+            if settings.rerank_enabled:
+                with tracer.span("rerank"):
+                    chunks = list(await reranker.rerank(body.question, chunks))
+            top = chunks[: body.top_k]
+            if not top:
+                return _abstain(root, NO_SOURCES, "no_sources", trace_id)
+            with tracer.span("generate", metadata={"model": settings.llm_model}) as generate_span:
+                generated = await structured_generation(llm, build_prompt(body.question, top))
+                generate_span.update(output={"valid_output": generated is not None})
+        except (EmbedderError, LLMError) as exc:
+            logger.warning("query_model_unavailable", error=type(exc).__name__)
+            root.update_trace(output={"error": "model_unavailable"})
+            raise HTTPException(status_code=503, detail="model service unavailable") from exc
 
-    if generated is None:
-        logger.info("query_abstained", reason="invalid_output")
-        return _abstain(INVALID_OUTPUT, trace_id)
-    citations = verify_citations(generated.claims, top)
-    if not citations:
-        logger.info("query_abstained", reason="no_verified_citations")
-        return _abstain(NO_VERIFIED_CITATIONS, trace_id)
-    logger.info("query_answered", citation_count=len(citations))
-    return QueryResponse(
-        answer=generated.answer, abstained=False, citations=citations, trace_id=trace_id
-    )
+        if generated is None:
+            return _abstain(root, INVALID_OUTPUT, "invalid_output", trace_id)
+        with tracer.span("verify") as verify_span:
+            citations = verify_citations(generated.claims, top)
+            verify_span.update(
+                output={"claims": len(generated.claims), "citations": len(citations)}
+            )
+        if not citations:
+            return _abstain(root, NO_VERIFIED_CITATIONS, "no_verified_citations", trace_id)
+        logger.info("query_answered", citation_count=len(citations))
+        root.update_trace(
+            output={
+                "abstained": False,
+                "answer": generated.answer,
+                "citation_count": len(citations),
+                "chunk_ids": [str(citation.chunk_id) for citation in citations],
+            }
+        )
+        return QueryResponse(
+            answer=generated.answer, abstained=False, citations=citations, trace_id=trace_id
+        )

@@ -7,7 +7,8 @@ single source of truth for image versions.
 import asyncio
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,7 @@ from app.db.models import Tenant
 from app.main import create_app
 from app.personas import PERSONAS, TENANT_A_ID, TENANT_A_NAME, TENANT_B_ID, TENANT_B_NAME
 from app.providers import LLM, Embedder, FakeEmbedder, LLMError, Reranker
+from app.tracing import Span, Tracer
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 APP_DB_PASSWORD = "rag_app"
@@ -207,11 +209,13 @@ async def app_client(
     embedder: Embedder | None = None,
     llm: LLM | None = None,
     reranker: Reranker | None = None,
+    tracer: Tracer | None = None,
 ) -> AsyncIterator[httpx.AsyncClient]:
     """The seam-1 bootstrap: real app lifespan + httpx ASGI transport.
     Provider overrides inject scripted fakes for behavior the deterministic
-    providers cannot produce (invalid output, transport failures)."""
-    app = create_app(settings, embedder=embedder, llm=llm, reranker=reranker)
+    providers cannot produce (invalid output, transport failures); the tracer
+    override does the same for Langfuse (RecordingTracer)."""
+    app = create_app(settings, embedder=embedder, llm=llm, reranker=reranker, tracer=tracer)
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
@@ -233,7 +237,10 @@ async def app_role_engine(db_settings: Settings) -> AsyncIterator[AsyncEngine]:
 
 
 def worker_ctx(
-    engine: AsyncEngine, settings: Settings, embedder: Embedder | None = None
+    engine: AsyncEngine,
+    settings: Settings,
+    embedder: Embedder | None = None,
+    tracer: Tracer | None = None,
 ) -> dict[str, Any]:
     """The seam-2 context: the ARQ callable invoked directly with fakes."""
     return {
@@ -241,7 +248,93 @@ def worker_ctx(
         "settings": settings,
         "embedder": embedder or FakeEmbedder(),
         "embed_semaphore": asyncio.Semaphore(settings.embed_concurrency),
+        "tracer": tracer or Tracer(),
     }
+
+
+class _RecordingSpan(Span):
+    def __init__(self, updates: list[dict[str, Any]]) -> None:
+        self._updates = updates
+
+    def update(self, *, output: Any = None, metadata: Any = None) -> None:
+        self._updates.append({"update": {"output": output, "metadata": metadata}})
+
+    def update_trace(
+        self,
+        *,
+        user_id: str | None = None,
+        tags: list[str] | None = None,
+        metadata: Any = None,
+        output: Any = None,
+    ) -> None:
+        self._updates.append(
+            {
+                "update_trace": {
+                    "user_id": user_id,
+                    "tags": tags,
+                    "metadata": metadata,
+                    "output": output,
+                }
+            }
+        )
+
+
+class RecordingTracer(Tracer):
+    """In-memory tracer: records traces and spans (with nesting) instead of
+    exporting — the tracing seam's counterpart to the scripted provider fakes."""
+
+    def __init__(self) -> None:
+        self.traces: list[dict[str, Any]] = []
+        self.spans: list[dict[str, Any]] = []
+        self._trace_id: ContextVar[str | None] = ContextVar("recording_trace_id", default=None)
+        self._parent: ContextVar[str | None] = ContextVar("recording_parent", default=None)
+
+    @contextmanager
+    def trace(
+        self,
+        *,
+        trace_id: str,
+        name: str,
+        input: Any = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> Iterator[_RecordingSpan]:
+        updates: list[dict[str, Any]] = []
+        self.traces.append(
+            {
+                "trace_id": trace_id,
+                "name": name,
+                "input": input,
+                "metadata": metadata,
+                "updates": updates,
+            }
+        )
+        trace_token = self._trace_id.set(trace_id)
+        parent_token = self._parent.set(name)
+        try:
+            yield _RecordingSpan(updates)
+        finally:
+            self._trace_id.reset(trace_token)
+            self._parent.reset(parent_token)
+
+    @contextmanager
+    def span(
+        self, name: str, *, metadata: dict[str, Any] | None = None
+    ) -> Iterator[_RecordingSpan]:
+        updates: list[dict[str, Any]] = []
+        self.spans.append(
+            {
+                "trace_id": self._trace_id.get(),
+                "name": name,
+                "parent": self._parent.get(),
+                "metadata": metadata,
+                "updates": updates,
+            }
+        )
+        token = self._parent.set(name)
+        try:
+            yield _RecordingSpan(updates)
+        finally:
+            self._parent.reset(token)
 
 
 class ScriptedLLM:

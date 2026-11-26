@@ -60,6 +60,12 @@ class Settings(BaseSettings):
     retrieval_candidates: int = 40
     rrf_k: int = 60
     log_level: str = "INFO"
+    # Langfuse v3 tracing: off unless configured, so tests/CI and Langfuse-free
+    # demos run unchanged. Compose enables it against the self-hosted stack.
+    langfuse_enabled: bool = False
+    langfuse_host: str = "http://localhost:3000"
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
 
     @model_validator(mode="after")
     def _check_chunk_window(self) -> "Settings":
@@ -80,4 +86,10 @@ class Settings(BaseSettings):
     def _check_retrieval_limits(self) -> "Settings":
         if min(self.retrieval_candidates, self.rrf_k) < 1:
             raise ValueError("retrieval_candidates and rrf_k must be >= 1")
+        return self
+
+    @model_validator(mode="after")
+    def _check_langfuse(self) -> "Settings":
+        if self.langfuse_enabled and not (self.langfuse_public_key and self.langfuse_secret_key):
+            raise ValueError("langfuse_enabled requires both langfuse API keys")
         return self

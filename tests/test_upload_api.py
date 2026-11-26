@@ -152,11 +152,13 @@ async def test_job_status_shape_and_auth(
         "status",
         "attempts",
         "error",
+        "trace_id",
         "created_at",
         "updated_at",
     }
     assert body["attempts"] == 0
     assert body["error"] is None
+    assert body["trace_id"] is None  # no processing attempt yet
     anon = await client.get(f"/v1/jobs/{job_id}")
     assert anon.status_code == 401
 

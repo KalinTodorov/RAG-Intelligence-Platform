@@ -8,7 +8,7 @@ cost: local models via Ollama, self-hosted observability, committed fixture docu
 Spec of record: [`specs/rag-dd-platform-v1.md`](specs/rag-dd-platform-v1.md).
 Ticket board: [`.scratch/rag-dd-platform/issues/`](.scratch/rag-dd-platform/issues/).
 
-**Status:** live ACL grant/revoke (ticket 08). `POST /v1/documents` accepts multipart uploads
+**Status:** Langfuse tracing (ticket 09). `POST /v1/documents` accepts multipart uploads
 (202 + document/job ids, no inline parsing), stores the raw file in the object store keyed by
 tenant + document id, and enqueues an ARQ job. The worker fetches the object, parses and
 chunks it, embeds the chunks via Ollama (`nomic-embed-text`), and upserts them in one
@@ -26,8 +26,10 @@ retrieval or zero surviving citations abstains with an explanation instead of gu
 its chunks in one transaction, so a grant or revoke applies to the very next query with no
 re-ingestion — the restricted-file outsider's abstention flips to a cited answer and back
 as the admin grants and revokes the outsider's principal. Validation mirrors the upload
-rules (`restricted` requires `allowed_principals`). Langfuse tracing and the eval harness
-land in subsequent tickets.
+rules (`restricted` requires `allowed_principals`). Every query and every ingestion attempt
+is traced in self-hosted Langfuse v3, and the `trace_id` in the query response (and in
+`GET /v1/jobs/{id}`) links straight to the trace. The eval harness lands in subsequent
+tickets.
 
 ## Quickstart (reviewer path)
 
@@ -49,6 +51,11 @@ This starts:
 | `seaweedfs` | `chrislusf/seaweedfs:4.55`    | S3-compatible object store (`:8333`)       |
 | `ollama`   | `ollama/ollama:0.40.18`        | local model server (`:11434`, GPU)         |
 | `ollama-init` | same Ollama image           | one-shot pull of `qwen2.5:7b-instruct` and `nomic-embed-text` |
+| `langfuse-web` | `langfuse/langfuse:3.227.1` | observability UI + ingestion API (`:3000`) |
+| `langfuse-worker` | `langfuse/langfuse-worker:3.227.1` | Langfuse async processing (own container) |
+| `langfuse-clickhouse` | `clickhouse/clickhouse-server:26.3.62.3` | Langfuse analytics store |
+| `langfuse-postgres` | `postgres:17.12-alpine`   | dedicated Langfuse metadata DB             |
+| `langfuse-s3-init` | same app image, one-shot | creates the `langfuse` bucket in the shared S3 store |
 
 The S3 bucket is ensured at API startup (no init container needed). SeaweedFS replaces MinIO:
 MinIO withdrew its public Docker images in 2026; the app's S3 contract (aioboto3) is unchanged.
@@ -138,6 +145,44 @@ failures (unreadable bytes, missing object) fail fast. Either way the document i
 `failed` with an error message and the job row is retained for inspection. Error messages
 carry ids and safe descriptions only — never document text.
 
+### Tracing (Langfuse v3)
+
+Every query runs inside **one Langfuse trace** with spans `auth`, `embed_query`,
+`retrieve_dense`, `retrieve_keyword`, `fuse`, `rerank` (only when enabled), `generate`,
+`verify`; every ingestion attempt gets `fetch`, `parse`, `chunk`, `embed`, `upsert` spans
+(`app/tracing.py`, FR-17/FR-18). The trace id is the request id — a 32-hex UUID — so the
+`trace_id` in the query response, the `X-Request-ID` header, and every log line all point at
+the same trace. Ingestion jobs persist their latest attempt's `trace_id` on the job row,
+surfaced by `GET /v1/jobs/{id}`. Open `http://localhost:3000`, log in with the headlessly
+provisioned demo account (`demo@rag-dd.local` / `local-dev-password`), and search the trace
+id from any response.
+
+Topology (spec decision): `langfuse-web` + `langfuse-worker` + dedicated ClickHouse +
+dedicated Postgres; the app's Redis and SeaweedFS are **reused under separate namespaces**
+(Redis db 1 vs the queue's db 0; bucket `langfuse` vs `rag-documents`). Langfuse state never
+touches the app database. Images are pinned (`langfuse 3.227.1`, the last v3 line — the
+project standardizes on v3, not the newer v4).
+
+Idle footprint, measured on the dev laptop (32 GB RAM, RTX 4060 8 GB, Docker/WSL2 VM
+15.5 GiB, Ollama with `qwen2.5:7b-instruct` + `nomic-embed-text` resident): the Langfuse
+stack adds **≈ 2.4 GiB** — web ≈ 940 MiB, ClickHouse ≈ 900 MiB, worker ≈ 460 MiB, its
+Postgres ≈ 95 MiB — next to Ollama's ≈ 5.7 GiB and the app stack's ≈ 0.7 GiB (≈ 8.8 GiB
+total). ClickHouse keeps a low background CPU hum (queue ticks + merges); everything fits
+comfortably. Reviewer-runnable proof that response trace ids resolve to real traces with
+all spans: `uv run python scripts/verify_tracing.py` (needs the running stack + identity
+setup; never part of CI).
+
+The app never hard-depends on Langfuse: spans are created in-memory and exported by SDK
+background threads, so a slow or dead Langfuse cannot block or fail a request (proven by a
+test against an unreachable host). `LANGFUSE_ENABLED=false` turns tracing off entirely —
+the no-op tracer is also the default for tests and CI, which never run Langfuse.
+
+Log hygiene (AC-9, enforced by a test): every line is structlog JSON carrying
+`request_id`/`trace_id` (plus `tenant_id` once authenticated, and `job_id`/`document_id` on
+worker lines). Document text and raw prompts never appear in logs; span payloads carry ids,
+counts, and model names only. The trace itself carries the question and final answer —
+Langfuse is the access-controlled observability store, not a log sink.
+
 ### Demo personas
 
 Two tenants, five personas (fixed UUIDs in [`app/personas.py`](app/personas.py), shared by the
@@ -189,8 +234,8 @@ behavior; pure domain functions get unit/property tests; direct SQL is reserved 
 backstop.
 
 Logging: every line is structlog JSON. Request lines carry a `request_id` (also returned as
-`X-Request-ID`); worker job lines carry `job_id`, `tenant_id`, and `document_id`. No document
-text or prompts are ever logged.
+`X-Request-ID`) and the matching `trace_id`; worker job lines carry `job_id`, `tenant_id`,
+`document_id`, and the attempt's `trace_id`. No document text or prompts are ever logged.
 
 ## Coverage ratchet
 
@@ -207,8 +252,8 @@ as its tests land.
 | 05     | embed + persist + retry            | 72%  |
 | 06     | retrieval ACL + RRF                | 75%  |
 | 07     | grounded answers                   | 78%  |
-| 08     | live ACL grant/revoke (current)    | 80%  |
-| 09     | tracing (Langfuse)                 | 80%  |
+| 08     | live ACL grant/revoke              | 80%  |
+| 09     | tracing (Langfuse) (current)       | 80%  |
 | 10     | EDGAR scale                        | 82%  |
 | 11–13  | corpus freeze + eval harness       | 84%  |
 | 14     | demo walkthrough                   | 85%  |

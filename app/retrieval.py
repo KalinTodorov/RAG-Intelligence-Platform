@@ -20,6 +20,9 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from app.acl import acl_predicate
 from app.db.models import Chunk, Document
+from app.tracing import Tracer
+
+_NULL_TRACER = Tracer()
 
 
 @dataclass(frozen=True)
@@ -133,20 +136,29 @@ async def retrieve_candidates(
     candidates: int,
     rrf_k: int,
     document_ids: Sequence[UUID] | None = None,
+    tracer: Tracer | None = None,
 ) -> list[Candidate]:
     """Both legs (same ACL predicate) fused into one ranked candidate set.
 
     The session must carry the RLS tenant setting (tenant_session); the HNSW
     GUC is set transaction-locally so selective ACL filters cannot make the
-    index under-return.
+    index under-return. The optional tracer adds the FR-17 retrieve_dense /
+    retrieve_keyword / fuse spans; without one the function is unchanged.
     """
+    tracer = tracer if tracer is not None else _NULL_TRACER
     await session.execute(text("SET LOCAL hnsw.iterative_scan = 'strict_order'"))
-    dense = await dense_search(
-        session, tenant_id, principals, query_vector, candidates, document_ids
-    )
-    keyword = await keyword_search(
-        session, tenant_id, principals, query_text, candidates, document_ids
-    )
+    with tracer.span("retrieve_dense") as dense_span:
+        dense = await dense_search(
+            session, tenant_id, principals, query_vector, candidates, document_ids
+        )
+        dense_span.update(output={"count": len(dense)})
+    with tracer.span("retrieve_keyword") as keyword_span:
+        keyword = await keyword_search(
+            session, tenant_id, principals, query_text, candidates, document_ids
+        )
+        keyword_span.update(output={"count": len(keyword)})
     chunks = {chunk.chunk_id: chunk for chunk in (*dense, *keyword)}
-    fused = rrf_fuse([c.chunk_id for c in dense], [c.chunk_id for c in keyword], rrf_k)
+    with tracer.span("fuse") as fuse_span:
+        fused = rrf_fuse([c.chunk_id for c in dense], [c.chunk_id for c in keyword], rrf_k)
+        fuse_span.update(output={"candidates": len(fused)})
     return [Candidate(chunk=chunks[chunk_id], score=score) for chunk_id, score in fused]

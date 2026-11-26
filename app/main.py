@@ -25,6 +25,7 @@ from app.providers import (
     Reranker,
 )
 from app.query import router as query_router
+from app.tracing import LangfuseTracer, Tracer
 
 logger = structlog.get_logger()
 
@@ -40,9 +41,11 @@ def create_app(
     embedder: Embedder | None = None,
     llm: LLM | None = None,
     reranker: Reranker | None = None,
+    tracer: Tracer | None = None,
 ) -> FastAPI:
-    """Provider overrides are the test seam for scripted fakes; the default
-    selection is env-only (PROVIDER_MODE), like all other configuration."""
+    """Provider/tracer overrides are the test seam for scripted fakes; the
+    default selection is env-only (PROVIDER_MODE, LANGFUSE_ENABLED), like all
+    other configuration."""
     resolved = settings if settings is not None else Settings()
     configure_logging(resolved.log_level)
 
@@ -62,8 +65,12 @@ def create_app(
             app.state.embedder = embedder if embedder is not None else shared
             app.state.llm = llm if llm is not None else shared
         app.state.reranker = reranker or IdentityReranker()
+        app.state.tracer = tracer or (
+            LangfuseTracer(resolved) if resolved.langfuse_enabled else Tracer()
+        )
         await ensure_bucket(resolved)
         yield
+        await app.state.tracer.aclose()
         await app.state.embedder.aclose()
         if app.state.llm is not app.state.embedder:
             await app.state.llm.aclose()
@@ -80,7 +87,9 @@ def create_app(
     async def request_context(request: Request, call_next: RequestResponseEndpoint) -> Response:
         request_id = uuid4().hex
         request.state.request_id = request_id
-        structlog.contextvars.bind_contextvars(request_id=request_id)
+        # trace_id == request_id: query traces use it verbatim (32-hex, the
+        # Langfuse format), and every log line correlates to the same id.
+        structlog.contextvars.bind_contextvars(request_id=request_id, trace_id=request_id)
         started = time.perf_counter()
         try:
             response = await call_next(request)

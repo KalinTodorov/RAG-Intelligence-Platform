@@ -462,6 +462,17 @@ async def test_query_requires_a_valid_token(
     assert missing.status_code == invalid.status_code == 401
 
 
+async def test_invalid_body_without_token_is_422_validation_precedes_auth(
+    query_corpus: QueryCorpus,
+) -> None:
+    """Auth runs inside the handler so it gets the FR-17 auth span; FastAPI
+    body validation therefore precedes it. Deliberate contract: the request
+    schema is public via /docs, so 422-before-401 reveals nothing new."""
+    async with app_client(query_corpus.settings) as client:
+        response = await client.post("/v1/query", json={"question": ""})
+    assert response.status_code == 422
+
+
 @pytest.mark.parametrize(
     "body",
     [
