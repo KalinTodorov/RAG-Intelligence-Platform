@@ -3,6 +3,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CHECK_TIMEOUT_S = 2.0
 S3_IO_TIMEOUT_S = 30.0
+# A cold model load on the laptop GPU can take tens of seconds.
+EMBED_TIMEOUT_S = 120.0
 # Spec defaults; the chunker imports these so the window has one source.
 DEFAULT_CHUNK_TOKENS = 600
 DEFAULT_OVERLAP_TOKENS = 80
@@ -38,9 +40,26 @@ class Settings(BaseSettings):
     max_upload_mb: int = 25
     chunk_tokens: int = DEFAULT_CHUNK_TOKENS
     chunk_overlap_tokens: int = DEFAULT_OVERLAP_TOKENS
+    ollama_base_url: str = "http://localhost:11434"
+    embed_model: str = "nomic-embed-text"
+    embed_batch_size: int = 32
+    embed_concurrency: int = 4
+    ingest_concurrency: int = 4
+    ingest_max_attempts: int = 3
+    ingest_retry_base_s: float = 1.0
     log_level: str = "INFO"
 
     @model_validator(mode="after")
     def _check_chunk_window(self) -> "Settings":
         validate_chunk_window(self.chunk_tokens, self.chunk_overlap_tokens)
+        return self
+
+    @model_validator(mode="after")
+    def _check_ingest_limits(self) -> "Settings":
+        if min(self.embed_batch_size, self.embed_concurrency, self.ingest_concurrency) < 1:
+            raise ValueError("embed_batch_size, embed_concurrency, ingest_concurrency must be >= 1")
+        if self.ingest_max_attempts < 1:
+            raise ValueError("ingest_max_attempts must be >= 1")
+        if self.ingest_retry_base_s < 0:
+            raise ValueError("ingest_retry_base_s must be >= 0")
         return self

@@ -8,13 +8,16 @@ cost: local models via Ollama, self-hosted observability, committed fixture docu
 Spec of record: [`specs/rag-dd-platform-v1.md`](specs/rag-dd-platform-v1.md).
 Ticket board: [`.scratch/rag-dd-platform/issues/`](.scratch/rag-dd-platform/issues/).
 
-**Status:** upload tracer (ticket 03). `POST /v1/documents` accepts multipart uploads
+**Status:** ingestion pipeline (ticket 05). `POST /v1/documents` accepts multipart uploads
 (202 + document/job ids, no inline parsing), stores the raw file in the object store keyed by
-tenant + document id, and enqueues an ARQ job; the worker runs a stub lifecycle
-pending → processing → ready, observable via `GET /v1/jobs/{id}` (tenant + document-visibility
-checked — the jobs table has no RLS). Per-tenant SHA-256 dedup reuses a document only for
+tenant + document id, and enqueues an ARQ job. The worker fetches the object, parses and
+chunks it, embeds the chunks via Ollama (`nomic-embed-text`), and upserts them in one
+transaction with the document's ACL fields copied onto every chunk, then marks the document
+ready — observable via `GET /v1/jobs/{id}` (tenant + document-visibility checked — the jobs
+table has no RLS). Transient failures retry with exponential backoff; permanent failures mark
+the document failed and retain the job. Per-tenant SHA-256 dedup reuses a document only for
 authorized callers; unauthorized duplicates get a generic 409 and uploads never widen an ACL.
-Real parsing/chunking/embedding, retrieval, generation, and evaluation land in subsequent tickets.
+Retrieval, generation, and evaluation land in subsequent tickets.
 
 ## Quickstart (reviewer path)
 
@@ -30,7 +33,7 @@ This starts:
 | ---------- | ------------------------------ | ------------------------------------------ |
 | `migrate`  | same image, one-shot           | ensures the app role, runs Alembic as owner |
 | `api`      | built from this repo           | FastAPI service (`:8000`)                  |
-| `worker`   | same image, ARQ entrypoint     | ingestion worker (stub pipeline until tickets 04–05) |
+| `worker`   | same image, ARQ entrypoint     | ingestion worker: parse → chunk → embed → atomic upsert |
 | `postgres` | `pgvector/pgvector:0.8.0-pg16` | PostgreSQL 16 + pgvector 0.8               |
 | `redis`    | `redis:7.4-alpine`             | ARQ job queue                              |
 | `seaweedfs` | `chrislusf/seaweedfs:4.55`    | S3-compatible object store (`:8333`)       |
@@ -93,7 +96,35 @@ within a section, token-size windows with overlap). `CHUNK_TOKENS` / `CHUNK_OVER
   EDGAR filings) so no passage is silently dropped.
 
 Parser fixtures (one per type) are committed under `tests/fixtures/parsers/` and regenerable
-with `uv run python scripts/make_parser_fixtures.py`.
+with `uv run python scripts/make_parser_fixtures.py`. A real public-domain SEC filing
+(Apple FY2024 10-K, `tests/fixtures/filings/aapl-20240928.htm`) exercises the full pipeline.
+
+### Ingestion pipeline
+
+The ARQ worker (`app/worker.py`) turns an uploaded object into authorized, embedded chunks:
+
+1. Fetch the raw object from the S3 store; parse and chunk with the pure functions above.
+2. Embed in batches of `EMBED_BATCH_SIZE` (default 32) through the `Embedder` interface
+   (`app/providers.py`). Batches run in parallel behind a worker-wide semaphore
+   (`EMBED_CONCURRENCY`, default 4) shared by all jobs, so bulk ingestion never overwhelms
+   the model server; up to `INGEST_CONCURRENCY` (default 4) jobs run concurrently.
+3. Upsert all chunks in **one transaction** on the `(document_id, ordinal)` key, copying
+   `tenant_id`, `visibility`, and `allowed_principals` from the document onto every chunk,
+   deleting any higher ordinals left by a previous run, and setting the document ready in
+   the same commit. Re-running a job replaces the chunk set atomically — no duplicates, no
+   half-written state.
+
+Embeddings use `nomic-embed-text` (768 dimensions, fixed per deployment). The model card
+**requires task prefixes**: documents embed as `search_document: <text>`, queries as
+`search_query: <text>`; both are applied inside the embedder so call sites pass raw text
+(a prefix mismatch silently lowers retrieval hit rate). A deterministic sha256-seeded
+`FakeEmbedder` produces stable normalized vectors offline for tests and CI.
+
+Failure handling: transient failures (embedder hiccups, S3/DB blips) retry with exponential
+backoff (`INGEST_RETRY_BASE_S`, doubling) up to `INGEST_MAX_ATTEMPTS` (default 3); permanent
+failures (unreadable bytes, missing object) fail fast. Either way the document is marked
+`failed` with an error message and the job row is retained for inspection. Error messages
+carry ids and safe descriptions only — never document text.
 
 ### Demo personas
 
@@ -137,8 +168,8 @@ uv run pytest --cov=app --cov-report=term-missing   # tests + coverage gate
 These are the commands CI runs (`.github/workflows/ci.yml`); CI additionally writes an XML
 coverage report. Integration tests use
 [testcontainers](https://testcontainers.com/) — a running Docker daemon is required locally
-and in CI; CI never needs Ollama or a GPU (deterministic fake providers land with the provider
-ticket).
+and in CI; CI never needs Ollama or a GPU (the deterministic `FakeEmbedder` in
+`app/providers.py` stands in for the model server).
 
 Test seams (fixed by the spec): HTTP API boundary via httpx ASGI transport against real
 Postgres/Redis/SeaweedFS is primary; the ARQ job callable is invoked directly for worker-only
@@ -160,8 +191,8 @@ as its tests land.
 | 01     | walking skeleton                   | 50%  |
 | 02     | identity + data foundation         | 60%  |
 | 03     | upload tracer                      | 65%  |
-| 04     | parsers + chunker (current)        | 70%  |
-| 05     | embed + persist + retry            | 72%  |
+| 04     | parsers + chunker                  | 70%  |
+| 05     | embed + persist + retry (current)  | 72%  |
 | 06     | retrieval ACL + RRF                | 75%  |
 | 07     | grounded answers                   | 78%  |
 | 08     | live ACL grant/revoke              | 80%  |

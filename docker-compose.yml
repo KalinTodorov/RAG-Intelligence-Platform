@@ -11,6 +11,15 @@ x-app-env: &app-env
   S3_BUCKET: ${S3_BUCKET:-rag-documents}
   S3_REGION: ${S3_REGION:-us-east-1}
   MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
+  CHUNK_TOKENS: ${CHUNK_TOKENS:-600}
+  CHUNK_OVERLAP_TOKENS: ${CHUNK_OVERLAP_TOKENS:-80}
+  OLLAMA_BASE_URL: http://ollama:11434
+  EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+  EMBED_BATCH_SIZE: ${EMBED_BATCH_SIZE:-32}
+  EMBED_CONCURRENCY: ${EMBED_CONCURRENCY:-4}
+  INGEST_CONCURRENCY: ${INGEST_CONCURRENCY:-4}
+  INGEST_MAX_ATTEMPTS: ${INGEST_MAX_ATTEMPTS:-3}
+  INGEST_RETRY_BASE_S: ${INGEST_RETRY_BASE_S:-1.0}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 x-owner-env: &owner-env
@@ -67,6 +76,9 @@ services:
       redis:
         condition: service_healthy
       migrate:
+        condition: service_completed_successfully
+      # Jobs embed for real now: wait until the models are pulled.
+      ollama-init:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "arq", "app.worker.WorkerSettings", "--check"]

@@ -42,7 +42,7 @@ jobs:
           enable-cache: true
       - run: uv sync --frozen
       # Integration tests use testcontainers; ubuntu-latest runners ship Docker.
-      # No Ollama/GPU needed: deterministic fake providers arrive with ticket 05.
+      # No Ollama/GPU needed: the deterministic FakeEmbedder stands in for it.
       # Coverage gate lives in pyproject.toml [tool.coverage.report] fail_under
       # and ratchets up per ticket (README "Coverage ratchet").
       - run: uv run pytest --cov=app --cov-report=term-missing --cov-report=xml

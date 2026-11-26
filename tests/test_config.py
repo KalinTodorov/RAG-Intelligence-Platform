@@ -28,3 +28,50 @@ def test_invalid_chunk_settings_rejected() -> None:
         Settings(chunk_tokens=0)
     with pytest.raises(ValidationError):
         Settings(chunk_overlap_tokens=-1)
+
+
+def test_embedder_settings_defaults() -> None:
+    settings = Settings()
+    assert settings.ollama_base_url == "http://localhost:11434"
+    assert settings.embed_model == "nomic-embed-text"
+    assert settings.embed_batch_size == 32
+    assert settings.embed_concurrency == 4
+
+
+def test_ingest_settings_defaults() -> None:
+    settings = Settings()
+    assert settings.ingest_concurrency == 4
+    assert settings.ingest_max_attempts == 3
+    assert settings.ingest_retry_base_s == 1.0
+
+
+def test_ingest_settings_come_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://ollama:11434")
+    monkeypatch.setenv("EMBED_MODEL", "nomic-embed-text")
+    monkeypatch.setenv("EMBED_BATCH_SIZE", "16")
+    monkeypatch.setenv("EMBED_CONCURRENCY", "2")
+    monkeypatch.setenv("INGEST_CONCURRENCY", "8")
+    monkeypatch.setenv("INGEST_MAX_ATTEMPTS", "5")
+    monkeypatch.setenv("INGEST_RETRY_BASE_S", "0.25")
+    settings = Settings()
+    assert settings.ollama_base_url == "http://ollama:11434"
+    assert settings.embed_batch_size == 16
+    assert settings.embed_concurrency == 2
+    assert settings.ingest_concurrency == 8
+    assert settings.ingest_max_attempts == 5
+    assert settings.ingest_retry_base_s == 0.25
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"embed_batch_size": 0},
+        {"embed_concurrency": 0},
+        {"ingest_concurrency": 0},
+        {"ingest_max_attempts": 0},
+        {"ingest_retry_base_s": -1.0},
+    ],
+)
+def test_invalid_ingest_settings_rejected(overrides: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        Settings(**overrides)

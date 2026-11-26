@@ -15,10 +15,12 @@ from arq.connections import RedisSettings
 from arq.worker import create_worker
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from app import worker as worker_module
 from app.config import S3_IO_TIMEOUT_S, Settings
 from app.db.models import Document
 from app.object_store import s3_client
 from app.personas import TENANT_A_ID
+from app.providers import FakeEmbedder
 from app.worker import WorkerSettings
 from tests.conftest import app_client, post_upload, token_for
 
@@ -363,6 +365,8 @@ async def test_reupload_recovers_a_job_stranded_by_queue_failure(
 
     monkeypatch.setenv("DATABASE_URL", upload_settings.database_url)
     monkeypatch.setenv("REDIS_URL", upload_settings.redis_url)
+    monkeypatch.setenv("S3_ENDPOINT_URL", upload_settings.s3_endpoint_url)
+    monkeypatch.setattr(worker_module, "OllamaEmbedder", lambda settings: FakeEmbedder())
     worker = create_worker(
         WorkerSettings,
         burst=True,
