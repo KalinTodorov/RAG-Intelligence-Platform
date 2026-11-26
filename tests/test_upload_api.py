@@ -5,19 +5,22 @@ through the queue (burst ARQ worker) and, for intermediate states, at seam 2
 in test_ingest_worker.py.
 """
 
+import asyncio
 import hashlib
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from arq.connections import RedisSettings
+from arq.worker import create_worker
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.config import S3_IO_TIMEOUT_S, Settings
 from app.db.models import Document
-from app.main import create_app
 from app.object_store import s3_client
 from app.personas import TENANT_A_ID
-from tests.conftest import post_upload, token_for
+from app.worker import WorkerSettings
+from tests.conftest import app_client, post_upload, token_for
 
 
 async def test_upload_returns_202_pending_with_ids(
@@ -68,18 +71,15 @@ async def test_unsupported_type_returns_415(
 
 
 async def test_oversize_returns_413_and_limit_boundary_accepted(
-    upload_settings: Settings, tenants: None, jwt_keypair: tuple[str, str]
+    upload_settings: Settings, jwt_keypair: tuple[str, str]
 ) -> None:
     settings = upload_settings.model_copy(update={"max_upload_mb": 1})
-    app = create_app(settings)
-    async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-            token = token_for("member-a", jwt_keypair[0])
-            oversize = await post_upload(c, token, content=b"x" * (1024 * 1024 + 1))
-            assert oversize.status_code == 413
-            at_limit = await post_upload(c, token, content=b"y" * (1024 * 1024))
-            assert at_limit.status_code == 202
+    async with app_client(settings) as c:
+        token = token_for("member-a", jwt_keypair[0])
+        oversize = await post_upload(c, token, content=b"x" * (1024 * 1024 + 1))
+        assert oversize.status_code == 413
+        at_limit = await post_upload(c, token, content=b"y" * (1024 * 1024))
+        assert at_limit.status_code == 202
 
 
 @pytest.mark.parametrize("principals", [None, "", "  ,  "])
@@ -319,30 +319,70 @@ async def test_authorized_reuse_of_jobless_document_creates_a_job(
         await engine.dispose()
 
     token = token_for("member-a", jwt_keypair[0])
-    app = create_app(upload_settings)
-    async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-            response = await post_upload(c, token, content=content)
-            assert response.status_code == 202
-            body = response.json()
-            assert body["document_id"] == str(document_id)
-            assert body["status"] == "pending"
-            job = await c.get(
-                f"/v1/jobs/{body['job_id']}", headers={"Authorization": f"Bearer {token}"}
-            )
-            assert job.status_code == 200
-            assert job.json()["document_id"] == str(document_id)
+    async with app_client(upload_settings) as c:
+        response = await post_upload(c, token, content=content)
+        assert response.status_code == 202
+        body = response.json()
+        assert body["document_id"] == str(document_id)
+        assert body["status"] == "pending"
+        job = await c.get(
+            f"/v1/jobs/{body['job_id']}", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert job.status_code == 200
+        assert job.json()["document_id"] == str(document_id)
 
 
 async def test_upload_returns_503_when_queue_unavailable(
     upload_settings: Settings, jwt_keypair: tuple[str, str]
 ) -> None:
     settings = upload_settings.model_copy(update={"redis_url": "redis://127.0.0.1:1/0"})
-    app = create_app(settings)
-    async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-            token = token_for("member-a", jwt_keypair[0])
-            response = await post_upload(c, token)
-            assert response.status_code == 503
+    async with app_client(settings) as c:
+        token = token_for("member-a", jwt_keypair[0])
+        response = await post_upload(c, token)
+        assert response.status_code == 503
+
+
+async def test_reupload_recovers_a_job_stranded_by_queue_failure(
+    upload_settings: Settings, jwt_keypair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = token_for("member-a", jwt_keypair[0])
+    headers = {"Authorization": f"Bearer {token}"}
+    content = uuid4().hex.encode()
+    broken = upload_settings.model_copy(update={"redis_url": "redis://127.0.0.1:1/0"})
+    async with app_client(broken) as c:
+        first = await post_upload(c, token, content=content)
+        assert first.status_code == 503
+
+    # Re-upload with a healthy queue: the stranded pending job is re-enqueued
+    # and the worker drives it to ready.
+    async with app_client(upload_settings) as c:
+        second = await post_upload(c, token, content=content)
+        assert second.status_code == 202
+        job_id = second.json()["job_id"]
+        assert second.json()["status"] == "pending"
+
+    monkeypatch.setenv("DATABASE_URL", upload_settings.database_url)
+    monkeypatch.setenv("REDIS_URL", upload_settings.redis_url)
+    worker = create_worker(
+        WorkerSettings,
+        burst=True,
+        redis_settings=RedisSettings.from_dsn(upload_settings.redis_url),
+    )
+    await worker.main()
+    await worker.close()
+
+    async with app_client(upload_settings) as c:
+        job = await c.get(f"/v1/jobs/{job_id}", headers=headers)
+        assert job.json()["status"] == "ready"
+
+
+async def test_concurrent_duplicates_reuse_one_document(
+    client: httpx.AsyncClient, jwt_keypair: tuple[str, str]
+) -> None:
+    token = token_for("member-a", jwt_keypair[0])
+    content = uuid4().hex.encode()
+    responses = await asyncio.gather(
+        *(post_upload(client, token, content=content) for _ in range(5))
+    )
+    assert [r.status_code for r in responses] == [202] * 5
+    assert len({r.json()["document_id"] for r in responses}) == 1

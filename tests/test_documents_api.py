@@ -14,20 +14,16 @@ import httpx
 import jwt
 import pytest
 from pytest import CaptureFixture
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.config import Settings
-from app.db.models import Document, Tenant
-from app.main import create_app
+from app.db.models import Document
 from app.personas import (
     DEMO_RESTRICTED_PRINCIPALS,
-    PERSONAS,
     TENANT_A_ID,
-    TENANT_A_NAME,
     TENANT_B_ID,
-    TENANT_B_NAME,
 )
+from tests.conftest import app_client, token_for
 
 A_PUBLIC_TITLE = "Alpha Capital 10-K"
 A_RESTRICTED_TITLE = "Alpha confidential deal memo"
@@ -35,22 +31,11 @@ B_PUBLIC_TITLE = "Beta Partners filing"
 
 
 @pytest.fixture(scope="module")
-def demo_documents(db_settings: Settings) -> Iterator[None]:
+def demo_documents(db_settings: Settings, tenants: None) -> Iterator[None]:
     async def _seed() -> None:
         engine = create_async_engine(db_settings.migration_database_url)
         try:
             async with AsyncSession(engine) as session, session.begin():
-                # Idempotent: the script-chain tests may have seeded these
-                # tenants first (shared session database, fixed persona UUIDs).
-                for tenant_id, name in (
-                    (TENANT_A_ID, TENANT_A_NAME),
-                    (TENANT_B_ID, TENANT_B_NAME),
-                ):
-                    await session.execute(
-                        pg_insert(Tenant)
-                        .values(id=tenant_id, name=name)
-                        .on_conflict_do_nothing(index_elements=[Tenant.id])
-                    )
                 session.add_all(
                     [
                         Document(
@@ -89,26 +74,10 @@ def api_settings(db_settings: Settings, jwt_keypair: tuple[str, str]) -> Setting
     return db_settings.model_copy(update={"jwt_public_key": jwt_keypair[1]})
 
 
-def token_for(persona_key: str, private_pem: str, **overrides: object) -> str:
-    persona = PERSONAS[persona_key]
-    claims: dict[str, object] = {
-        "sub": persona.sub,
-        "tenant_id": str(persona.tenant_id),
-        "groups": list(persona.groups),
-        "role": persona.role,
-        "exp": datetime.now(UTC) + timedelta(hours=1),
-    }
-    claims.update(overrides)
-    return jwt.encode(claims, private_pem, algorithm="RS256")
-
-
 @pytest.fixture
 async def client(api_settings: Settings, demo_documents: None) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(api_settings)
-    async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-            yield c
+    async with app_client(api_settings) as c:
+        yield c
 
 
 async def test_missing_token_returns_401(client: httpx.AsyncClient) -> None:

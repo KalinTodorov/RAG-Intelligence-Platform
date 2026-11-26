@@ -7,6 +7,7 @@ single source of truth for image versions.
 import asyncio
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -197,10 +198,17 @@ def upload_settings(
     return stack_settings.model_copy(update={"jwt_public_key": jwt_keypair[1]})
 
 
-@pytest.fixture
-async def client(upload_settings: Settings, tenants: None) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(upload_settings)
+@asynccontextmanager
+async def app_client(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
+    """The seam-1 bootstrap: real app lifespan + httpx ASGI transport."""
+    app = create_app(settings)
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
             yield c
+
+
+@pytest.fixture
+async def client(upload_settings: Settings, tenants: None) -> AsyncIterator[httpx.AsyncClient]:
+    async with app_client(upload_settings) as c:
+        yield c

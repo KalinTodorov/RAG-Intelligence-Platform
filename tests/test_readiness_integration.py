@@ -4,21 +4,17 @@ Image pins come from docker-compose.yml via the shared conftest fixtures; the
 database is migrated and the app connects as the non-owner role, like production.
 """
 
-import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import Settings
-from app.main import create_app
+from tests.conftest import app_client
 
 
 async def test_readyz_reports_healthy_stack(stack_settings: Settings) -> None:
-    app = create_app(stack_settings)
-    async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.get("/readyz")
+    async with app_client(stack_settings) as client:
+        response = await client.get("/readyz")
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "ok"
@@ -37,11 +33,8 @@ async def test_readyz_reports_unhealthy_when_dependency_down(
     stack_settings: Settings, field: str, bad_url: str, check_name: str
 ) -> None:
     settings = stack_settings.model_copy(update={field: bad_url})
-    app = create_app(settings)
-    async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.get("/readyz")
+    async with app_client(settings) as client:
+        response = await client.get("/readyz")
     assert response.status_code == 503
     body = response.json()
     assert body["status"] == "unhealthy"

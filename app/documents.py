@@ -19,7 +19,8 @@ from arq.connections import RedisSettings, create_pool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.acl import acl_predicate
 from app.auth import get_caller
@@ -53,9 +54,46 @@ class UploadAccepted(BaseModel):
 async def _enqueue_ingest(settings: Settings, job_id: UUID) -> None:
     try:
         async with await create_pool(RedisSettings.from_dsn(settings.redis_url)) as pool:
-            await pool.enqueue_job("ingest_document", str(job_id))
+            # _job_id dedups at the queue: re-enqueuing a job that is already
+            # queued (or recently ran) is a no-op instead of a double ingest.
+            await pool.enqueue_job("ingest_document", str(job_id), _job_id=str(job_id))
     except Exception as exc:
         raise HTTPException(status_code=503, detail="ingestion queue unavailable") from exc
+
+
+async def _reuse_existing(
+    session: AsyncSession, caller: Caller, existing: Document
+) -> tuple[UUID, UUID, str, bool]:
+    """Authorized-only dedup reuse; the existing ACL is never touched."""
+    authorized = (
+        await session.execute(
+            select(Document.id).where(
+                Document.id == existing.id,
+                acl_predicate(Document, caller.tenant_id, caller.principals),
+            )
+        )
+    ).scalar_one_or_none()
+    if authorized is None:
+        raise HTTPException(status_code=409, detail="a document with this content already exists")
+    job = (
+        await session.execute(
+            select(IngestionJob)
+            .where(IngestionJob.document_id == existing.id)
+            .order_by(IngestionJob.created_at.desc(), IngestionJob.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    enqueue = False
+    if job is None:
+        job = IngestionJob(document_id=existing.id, tenant_id=caller.tenant_id)
+        session.add(job)
+        await session.flush()
+        enqueue = True
+    elif job.status == "pending":
+        # A pending job may never have reached the queue (e.g. an earlier 503);
+        # re-uploading is the recovery path. _job_id makes this idempotent.
+        enqueue = True
+    return existing.id, job.id, job.status, enqueue
 
 
 @router.post("", status_code=202)
@@ -89,7 +127,6 @@ async def upload_document(
         )
     content_hash = hashlib.sha256(content).hexdigest()
 
-    enqueue = False
     async with tenant_session(engine, caller.tenant_id) as session:
         existing = (
             await session.execute(
@@ -100,32 +137,7 @@ async def upload_document(
             )
         ).scalar_one_or_none()
         if existing is not None:
-            authorized = (
-                await session.execute(
-                    select(Document.id).where(
-                        Document.id == existing.id,
-                        acl_predicate(Document, caller.tenant_id, caller.principals),
-                    )
-                )
-            ).scalar_one_or_none()
-            if authorized is None:
-                raise HTTPException(
-                    status_code=409, detail="a document with this content already exists"
-                )
-            job = (
-                await session.execute(
-                    select(IngestionJob)
-                    .where(IngestionJob.document_id == existing.id)
-                    .order_by(IngestionJob.created_at.desc(), IngestionJob.id.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if job is None:
-                job = IngestionJob(document_id=existing.id, tenant_id=caller.tenant_id)
-                session.add(job)
-                await session.flush()
-                enqueue = True
-            document_id, job_id, status = existing.id, job.id, job.status
+            document_id, job_id, status, enqueue = await _reuse_existing(session, caller, existing)
         else:
             document_id = uuid4()
             storage_key = f"{caller.tenant_id}/{document_id}{suffix}"
@@ -141,10 +153,25 @@ async def upload_document(
                 storage_key=storage_key,
             )
             job = IngestionJob(document_id=document_id, tenant_id=caller.tenant_id)
-            session.add_all([document, job])
-            await session.flush()
-            job_id, status = job.id, job.status
-            enqueue = True
+            try:
+                async with session.begin_nested():
+                    session.add_all([document, job])
+                    await session.flush()
+            except IntegrityError:
+                # A concurrent duplicate won the hash race; reuse its document.
+                winner = (
+                    await session.execute(
+                        select(Document).where(
+                            Document.tenant_id == caller.tenant_id,
+                            Document.content_hash == content_hash,
+                        )
+                    )
+                ).scalar_one()
+                document_id, job_id, status, enqueue = await _reuse_existing(
+                    session, caller, winner
+                )
+            else:
+                job_id, status, enqueue = job.id, job.status, True
 
     if enqueue:
         await _enqueue_ingest(settings, job_id)

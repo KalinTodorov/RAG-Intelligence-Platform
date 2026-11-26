@@ -31,16 +31,14 @@ async def pipeline(ctx: dict[str, Any], document_id: UUID, tenant_id: UUID) -> N
     """Stub pipeline: parse/chunk/embed/upsert land in tickets 04-05."""
 
 
-async def _set_state(
-    engine: AsyncEngine, tenant_id: UUID, document_id: UUID, job_id: UUID, status: str
-) -> None:
-    async with tenant_session(engine, tenant_id) as session:
+async def _set_state(engine: AsyncEngine, job: IngestionJob, status: str) -> None:
+    async with tenant_session(engine, job.tenant_id) as session:
         values: dict[str, Any] = {"status": status}
         if status == "processing":
             values["attempts"] = IngestionJob.attempts + 1
-        await session.execute(update(IngestionJob).where(IngestionJob.id == job_id).values(values))
+        await session.execute(update(IngestionJob).where(IngestionJob.id == job.id).values(values))
         await session.execute(
-            update(Document).where(Document.id == document_id).values(status=status)
+            update(Document).where(Document.id == job.document_id).values(status=status)
         )
 
 
@@ -60,9 +58,9 @@ async def ingest_document(ctx: dict[str, Any], job_id: str) -> None:
     )
     try:
         logger.info("ingest_job_processing")
-        await _set_state(engine, job.tenant_id, job.document_id, job.id, "processing")
+        await _set_state(engine, job, "processing")
         await pipeline(ctx, job.document_id, job.tenant_id)
-        await _set_state(engine, job.tenant_id, job.document_id, job.id, "ready")
+        await _set_state(engine, job, "ready")
         logger.info("ingest_job_ready")
     finally:
         structlog.contextvars.unbind_contextvars("job_id", "tenant_id", "document_id")
