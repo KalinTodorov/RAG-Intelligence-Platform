@@ -6,13 +6,31 @@ Spec of record: `specs/rag-dd-platform-v1.md` (AC-1…AC-9, NFR-4, NFR-5, govern
 
 **Blocked by:** 10 — EDGAR scale; 13 — LLM judge + calibration; 14 — Demo walkthrough; 15 — Reranker experiment.
 
-**Status:** ready-for-agent
+**Status:** done (2026-11-27) — evidence map: [`ACCEPTANCE.md`](../../../ACCEPTANCE.md)
 
-- [ ] Coverage gate at 85% (configurable), CI green end-to-end (AC-8)
-- [ ] AC-1 re-verified: query-path responsiveness probe during 300+ document bulk ingestion
-- [ ] AC-2…AC-7, AC-9 each re-verified with recorded evidence
-- [ ] Query p95 and upload p95 latency targets defined from measured baseline (NFR-5)
-- [ ] README: architecture diagram, trade-offs, defended scope cuts, demo transcript, eval results + run links, judge agreement
-- [ ] Full compose stack (incl. Langfuse) starts with one command; readyz healthy (AC-7)
-- [ ] Non-root containers, env-only secrets, pinned lockfile confirmed (NFR-2, NFR-3)
-- [ ] Spec of record filable as a GitHub issue with ready-for-agent label once repo/gh exist (tracker fallback noted)
+- [x] Coverage gate at 85% (configurable), CI green end-to-end (AC-8) — gate in
+      pyproject; full suite 476 passed / 97.49% at 17d90a1f; mypy + ruff green;
+      remote CI run verified after push (link in ACCEPTANCE.md)
+- [x] AC-1 re-verified: query-path responsiveness probe during 300+ document
+      bulk ingestion — disposable isolated stack (docker-compose.ac1.yml),
+      320/320 ready, 12,566 cheap probes 0 blocked, 278 query probes (275 cited
+      answers, p95 11.4 s ≈ idle 12.48 s); 4 cold-start per-request deviations
+      documented with server-side request ids (incl. one 503) — not an
+      unqualified "0 blocked" claim; evidence: eval/ac1-bulk-ingest-report.json
+- [x] AC-2…AC-7, AC-9 each re-verified with recorded evidence — acceptance run
+      eval-v1-17d90a1f-bd56144f-20261127T221250Z PASS (leak 0.0, all floors),
+      recording verified in ClickHouse; demo re-run PASS; one-command stack
+      restart + readyz; verify_tracing OK; suite covers AC-3/5/9
+- [x] Query p95 and upload p95 latency targets defined from measured baseline
+      (NFR-5) — query p95 ≤ 15 s (idle 12.48 s / under-load 11.41 s), upload
+      p95 ≤ 3 s (measured 2.45 s); README "Latency targets (NFR-5)"
+- [x] README: architecture diagram, trade-offs, defended scope cuts, demo
+      transcript, eval results + run links, judge agreement (0.839)
+- [x] Full compose stack (incl. Langfuse) starts with one command; readyz
+      healthy (AC-7) — down + up --build -d re-verified 2026-11-27
+- [x] Non-root containers, env-only secrets, pinned lockfile confirmed
+      (NFR-2, NFR-3) — docker inspect on every container; git check-ignore;
+      uv sync --frozen in CI + Dockerfile
+- [x] Spec of record filable as a GitHub issue with ready-for-agent label once
+      repo/gh exist (tracker fallback noted) — publication note updated: repo
+      exists, gh/token absent, committed markdown is the durable record

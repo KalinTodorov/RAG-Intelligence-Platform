@@ -9,7 +9,9 @@ Spec of record: [`specs/rag-dd-platform-v1.md`](specs/rag-dd-platform-v1.md).
 Ticket board: [`.scratch/rag-dd-platform/issues/`](.scratch/rag-dd-platform/issues/).
 Acceptance evidence (AC-1…AC-9, NFRs): [ACCEPTANCE.md](ACCEPTANCE.md).
 
-**Status:** demo walkthrough (ticket 14). `POST /v1/documents` accepts multipart uploads
+**Status:** acceptance-verified (ticket 16) — every acceptance criterion
+re-verified with recorded evidence: [ACCEPTANCE.md](ACCEPTANCE.md).
+`POST /v1/documents` accepts multipart uploads
 (202 + document/job ids, no inline parsing), stores the raw file in the object store keyed by
 tenant + document id, and enqueues an ARQ job. The worker fetches the object, parses and
 chunks it, embeds the chunks via Ollama (`nomic-embed-text`), and upserts them in one
@@ -333,6 +335,16 @@ table, approval record, and the Langfuse run-level-score visibility caveat: `eva
 Langfuse run links (self-hosted — stack up, demo login from [Tracing](#tracing-langfuse-v3)):
 [`…20261127T005429Z`](http://localhost:3000/project/rag-dd-platform/datasets/rag-dd-eval/runs/eval-v1-136f3f85-ce9d4592-20261127T005429Z)
 and [`…20261127T010536Z`](http://localhost:3000/project/rag-dd-platform/datasets/rag-dd-eval/runs/eval-v1-136f3f85-ce9d4592-20261127T010536Z).
+
+**Acceptance run (ticket 16, 2026-11-27):**
+[`eval-v1-17d90a1f-bd56144f-20261127T221250Z`](http://localhost:3000/project/rag-dd-platform/datasets/rag-dd-eval/runs/eval-v1-17d90a1f-bd56144f-20261127T221250Z)
+— **PASS** at git `17d90a1f` (clean tree), real models + judge over the frozen
+corpus: `acl_leak_rate` **0.0**, `retrieval_hit_rate@8` 0.941,
+`citation_accuracy` 0.500, `abstention_correctness` 0.679, faithfulness 0.783
+(23 judged); all approved floors hold, dataset/manifest/config hashes
+byte-identical to the ticket-13/15 runs (comparable), recording verified in
+ClickHouse (53 items, one run-level score per metric). The full
+criterion-by-criterion evidence map: [ACCEPTANCE.md](ACCEPTANCE.md).
 
 ### Reranker experiment (ticket 15)
 

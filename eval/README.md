@@ -506,6 +506,35 @@ verbatim in `dataset-v1.json`). Raw per-probe records stay git-ignored with
 the corpus. The NFR-5 latency targets derived from these measurements
 (query p95 ≤ 15 s, upload p95 ≤ 3 s): README "Latency targets (NFR-5)".
 
+## Acceptance run (ticket 16, 2026-11-27)
+
+The official acceptance run re-verifying AC-2 (leak gate) and AC-6
+(comparability) at the final ticket-16 code commit, after the two-axis
+review fixes: **`eval-v1-17d90a1f-bd56144f-20261127T221250Z` — PASS**
+(882.55 s), git `17d90a1f` **clean** (`git_dirty: false`), real providers
+(`qwen2.5:7b-instruct` generation AND judge, `nomic-embed-text`), reranker
+off, `top_k=8`, 8192 serving context, dataset v1 over the frozen 323-document
+corpus:
+
+| Metric | Value |
+| ------ | ----- |
+| `acl_leak_rate` (hard gate) | **0.0** |
+| `retrieval_hit_rate@8` | 0.941 |
+| `citation_accuracy` | 0.500 |
+| `abstention_correctness` | 0.679 |
+| `abstention_rate` (tracked) | 0.566 (answerable 0.412, acl_negative 0.778, unanswerable 0.900) |
+| `faithfulness` (tracked) | 0.783 (23 judged) |
+
+Zero gate violations, zero threshold violations — all approved floors hold.
+Dataset SHA-256, manifest SHA-256, and config hash (`bd56144f`) are
+byte-identical to the ticket-13 run and the ticket-15 OFF run (verified
+programmatically against the committed reports), so the three runs are
+comparable. Recording verified in ClickHouse: 53 run items, per-item scores
+on the app's own query traces, exactly one run-level score per metric (6).
+Report: `eval/runs/eval-v1-17d90a1f-bd56144f-20261127T221250Z.json`;
+[Langfuse run](http://localhost:3000/project/rag-dd-platform/datasets/rag-dd-eval/runs/eval-v1-17d90a1f-bd56144f-20261127T221250Z).
+The full criterion-by-criterion evidence map: [`ACCEPTANCE.md`](../ACCEPTANCE.md).
+
 ## Approval (human gate)
 
 **Status: APPROVED — 2026-11-27, by the user (project owner).**

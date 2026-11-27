@@ -9,8 +9,11 @@ evidence commit of the ticket. Test evidence is reproducible with
 laptop (RTX 4060 8 GB, 32 GB RAM, Docker/WSL2, real Ollama providers) against
 the compose stack.
 
-Verification date: 2026-11-27. Implementation commit: `026196a` (ticket 16
-part 1); evidence commit: PENDING.
+Verification date: 2026-11-27. Commits: `026196a` (query probe + proof
+stack), `c48b8bc` (AC-1 evidence + docs), `17d90a1f` (review fixes +
+AC-4/7/9 live evidence); the official acceptance eval run executed at
+`17d90a1f` with a clean tree, and the final evidence commit carries this
+report, the run report, and the README/ticket updates.
 
 ## Acceptance criteria
 
@@ -73,9 +76,24 @@ git-ignored with the corpus). Method + reproduction: `eval/README.md`
 
 ### AC-2 — acl_leak_rate = 0 on the full eval run
 
-PENDING — official acceptance run over the frozen 323-document corpus, 53
-items, real providers + judge (report in `eval/runs/`, link below). The gate
-is also proven to bite in CI by a deliberately leaky configuration
+**Re-verified live (2026-11-27): official acceptance run
+`eval-v1-17d90a1f-bd56144f-20261127T221250Z` — PASS** (882.55 s), git
+`17d90a1f` clean (`git_dirty: false`), over the frozen 323-document corpus,
+53 items, real Ollama providers + judge, `top_k=8`, 8192 serving context:
+
+| Metric | Value | Floor |
+| ------ | ----- | ----- |
+| `acl_leak_rate` (hard gate) | **0.0** | = 0 |
+| `retrieval_hit_rate@8` | 0.941 | ≥ 0.85 |
+| `citation_accuracy` | 0.500 | ≥ 0.40 |
+| `abstention_correctness` | 0.679 | ≥ 0.60 |
+| `abstention_rate` (tracked) | 0.566 | never gated |
+| `faithfulness` (tracked) | 0.783 (23 judged) | never gated |
+
+Zero gate violations, zero threshold violations. Report:
+`eval/runs/eval-v1-17d90a1f-bd56144f-20261127T221250Z.json`;
+[Langfuse run](http://localhost:3000/project/rag-dd-platform/datasets/rag-dd-eval/runs/eval-v1-17d90a1f-bd56144f-20261127T221250Z).
+The gate is also proven to bite in CI by a deliberately leaky configuration
 (`tests/test_evalrun.py`, both the citation and retrieval-only paths).
 
 ### AC-3 — tenant isolation with RLS and with the SQL predicate alone
@@ -130,13 +148,18 @@ Re-verified by the full suite:
 
 ### AC-6 — comparable tagged Langfuse runs
 
-PENDING — the acceptance run shares the dataset SHA-256 + manifest SHA-256
-with the ticket-12/13/15 runs and the reranker-off config fingerprint
-`bd56144f`; git SHA + config hash + dataset/manifest hashes ride in the run
-metadata; per-item scores on the app's own query traces, run-level scores on
-the dataset run (verified in ClickHouse — the REST read API never lists
-trace-less scores, see `eval/README.md`). Comparability machinery re-verified
-by `tests/test_evalrun.py` (config hash fields, fingerprint stability).
+**Re-verified live (2026-11-27).** The acceptance run
+`eval-v1-17d90a1f-bd56144f-20261127T221250Z` carries git SHA `17d90a1f`
+(`git_dirty: false`) + config hash `bd56144f` + dataset SHA-256 `32ac8ca3…`
++ manifest SHA-256 `2556cce2…` in its Langfuse run metadata — **byte-identical
+dataset, manifest, and config hashes to the ticket-13 and ticket-15 OFF runs**
+(verified programmatically against the committed reports), so all three are
+comparable. Recording verified in ClickHouse
+(`.scratch/check_run_recording.py`): **53 run items**, per-item scores on the
+app's own query traces, and **exactly one run-level score per metric** (6) —
+the REST read API never lists trace-less scores, so ClickHouse is the source
+of truth (`eval/README.md`). Comparability machinery re-verified by
+`tests/test_evalrun.py` (config hash fields, fingerprint stability).
 
 ### AC-7 — full compose stack (incl. Langfuse) with one command; readyz healthy
 
@@ -159,7 +182,8 @@ testcontainers).
 - Gate: `pyproject.toml [tool.coverage.report] fail_under = 85` (configurable);
   CI runs `pytest --cov=app --cov-report=term-missing --cov-report=xml`
   (`.github/workflows/ci.yml`).
-- Full suite at the implementation commit: **475 passed, 97.49%** (gate 85).
+- Full suite at the final code commit `17d90a1f` (after the two-axis review
+  fixes): **476 passed, 97.49%** (gate 85); mypy strict + ruff green.
 - CI stages: lint → typecheck → eval-smoke (eval + demo smokes on fakes) →
   testcontainers integration + coverage. Remote CI run: PENDING (push).
 
@@ -235,16 +259,16 @@ probes over the 20 s per-request budget, server max 40.2 s, post-warmup max
 ## Ticket-board checklist (ticket 16)
 
 - [x] Coverage gate at 85% (configurable); full suite green locally (AC-8);
-      remote CI: PENDING
+      remote CI: PENDING (push)
 - [x] AC-1 re-verified: query-path probe during 300+ document ingestion
       (cheap surface 0 blocked; query surface met at p95; 4 cold-start
       per-request deviations documented, incl. one 503 — not an unqualified
       "0 blocked" claim)
-- [ ] AC-2…AC-7, AC-9 re-verified with recorded evidence
+- [x] AC-2…AC-7, AC-9 re-verified with recorded evidence
 - [x] Query p95 / upload p95 targets defined from measured baseline (NFR-5)
-- [ ] README: architecture diagram, trade-offs, scope cuts, demo transcript,
+- [x] README: architecture diagram, trade-offs, scope cuts, demo transcript,
       eval results + run links, judge agreement
-- [ ] Full compose stack starts with one command; readyz healthy (AC-7)
+- [x] Full compose stack starts with one command; readyz healthy (AC-7)
 - [x] Non-root containers, env-only secrets, pinned lockfile (NFR-2, NFR-3)
 - [x] Spec filable as a GitHub issue once gh/token exist (tracker fallback
       noted in the spec's publication note; repo exists, gh absent)
