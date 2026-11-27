@@ -19,6 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.config import Settings
 from app.db.models import Tenant
+from app.providers import EMBEDDING_DIM
+from app.security import build_principals
 from app.worker import ingest_document
 from tests.conftest import (
     RecordingTracer,
@@ -292,3 +294,36 @@ async def test_query_unaffected_when_langfuse_is_down(
     # Includes lifespan shutdown (SDK flush + thread join): export failure
     # must never hold the request path or the app lifecycle hostage.
     assert elapsed < 10.0
+
+
+async def test_auth_and_embed_query_spans_carry_id_count_payloads(
+    tracing_corpus: Settings, jwt_keypair: tuple[str, str]
+) -> None:
+    """Every FR-17 span carries an AC-9-safe payload (ids/counts/model names,
+    never text): auth -> role + principal_count, embed_query -> dim + model, so
+    no span reads as empty in the trace tree."""
+    recorder = RecordingTracer()
+    token = token_for("member-a", jwt_keypair[0], tenant_id=str(TENANT_T))
+    async with app_client(tracing_corpus, tracer=recorder) as client:
+        response = await client.post(
+            "/v1/query", json={"question": SENTINEL_QUESTION}, headers=auth(token)
+        )
+    assert response.status_code == 200
+    trace_id = response.json()["trace_id"]
+    spans = {s["name"]: s for s in recorder.spans if s["trace_id"] == trace_id}
+
+    def span_output(name: str) -> dict[str, object]:
+        outputs = [
+            u["update"]["output"]
+            for u in spans[name]["updates"]
+            if "update" in u and u["update"]["output"] is not None
+        ]
+        assert outputs, f"{name} span recorded no output"
+        return outputs[-1]
+
+    auth_out = span_output("auth")
+    assert auth_out["role"] == "member"
+    assert auth_out["principal_count"] == len(build_principals("member-a", ["research"]))
+    embed_out = span_output("embed_query")
+    assert embed_out["dim"] == EMBEDDING_DIM
+    assert embed_out["model"] == tracing_corpus.embed_model

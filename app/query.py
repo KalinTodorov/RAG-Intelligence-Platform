@@ -106,16 +106,20 @@ async def query(request: Request, body: QueryRequest) -> QueryResponse:
             ),
         },
     ) as root:
-        with tracer.span("auth"):
+        with tracer.span("auth") as auth_span:
             caller = await get_caller(request, await bearer_scheme(request))
+            auth_span.update(
+                output={"role": caller.role, "principal_count": len(caller.principals)}
+            )
         root.update_trace(
             user_id=caller.sub,
             tags=[f"tenant:{caller.tenant_id}"],
             metadata={"tenant_id": str(caller.tenant_id)},
         )
         try:
-            with tracer.span("embed_query"):
+            with tracer.span("embed_query") as embed_span:
                 vector = await embedder.embed_query(body.question)
+                embed_span.update(output={"dim": len(vector), "model": settings.embed_model})
             async with tenant_session(engine, caller.tenant_id) as session:
                 candidates = await retrieve_candidates(
                     session,
