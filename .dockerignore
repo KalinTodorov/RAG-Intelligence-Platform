@@ -13,6 +13,8 @@ htmlcov
 tests
 specs
 keys
+models
+data
 __pycache__
 *.pyc
 docker-compose*.yml

@@ -6,7 +6,7 @@ Spec of record: `specs/rag-dd-platform-v1.md` (FR-12 optional rerank, build-orde
 
 **Blocked by:** 12 — Eval runner + leak gate.
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] ONNX cross-encoder implemented behind the Reranker interface; RERANK_ENABLED flag, default off
 - [ ] Rerank changes only ranking of the already-authorized candidate set (ACL invariant test)

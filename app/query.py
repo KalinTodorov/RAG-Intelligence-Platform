@@ -29,7 +29,7 @@ from app.generation import (
     structured_generation,
     verify_citations,
 )
-from app.providers import LLM, Embedder, EmbedderError, LLMError, Reranker
+from app.providers import LLM, Embedder, EmbedderError, LLMError, Reranker, RerankerError
 from app.retrieval import RetrievedChunk, retrieve_candidates
 from app.tracing import Span, Tracer
 
@@ -134,8 +134,10 @@ async def query(request: Request, body: QueryRequest) -> QueryResponse:
                 )
             chunks: list[RetrievedChunk] = [candidate.chunk for candidate in candidates]
             if settings.rerank_enabled:
-                with tracer.span("rerank"):
+                with tracer.span("rerank") as rerank_span:
                     chunks = list(await reranker.rerank(body.question, chunks))
+                    # Count only (AC-9): never chunk text or scores.
+                    rerank_span.update(output={"candidates": len(chunks)})
             top = chunks[: body.top_k]
             # Ids only (AC-9): the eval runner reads the top-k retrieved set
             # from the trace for retrieval_hit_rate@k and the leak gate, and
@@ -147,7 +149,7 @@ async def query(request: Request, body: QueryRequest) -> QueryResponse:
             with tracer.span("generate", metadata={"model": settings.llm_model}) as generate_span:
                 generated = await structured_generation(llm, build_prompt(body.question, top))
                 generate_span.update(output={"valid_output": generated is not None})
-        except (EmbedderError, LLMError) as exc:
+        except (EmbedderError, LLMError, RerankerError) as exc:
             logger.warning("query_model_unavailable", error=type(exc).__name__)
             root.update_trace(output={"error": "model_unavailable"})
             raise HTTPException(status_code=503, detail="model service unavailable") from exc

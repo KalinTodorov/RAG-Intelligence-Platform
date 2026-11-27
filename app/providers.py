@@ -53,6 +53,10 @@ class LLM(Protocol):
     async def aclose(self) -> None: ...
 
 
+class RerankerError(Exception):
+    """The rerank model failed; transient — the API surfaces 503."""
+
+
 class Reranker(Protocol):
     """Reorders the ALREADY-AUTHORIZED candidate set; it can never introduce
     a chunk (spec: rerank changes only ranking)."""
@@ -65,12 +69,31 @@ class Reranker(Protocol):
 
 
 class IdentityReranker:
-    """Pass-through slot until the ONNX cross-encoder lands (reranker ticket)."""
+    """Pass-through slot: the default while rerank is disabled (spec)."""
 
     async def rerank(
         self, question: str, chunks: Sequence[RetrievedChunk]
     ) -> Sequence[RetrievedChunk]:
         return list(chunks)
+
+    async def aclose(self) -> None:
+        pass
+
+
+class FakeReranker:
+    """Deterministic offline reranker for tests/CI/fake-mode demos: scores by
+    question-keyword overlap (the same signal FakeLLM answers with), stable
+    descending. Sorting the input list is structurally a permutation."""
+
+    async def rerank(
+        self, question: str, chunks: Sequence[RetrievedChunk]
+    ) -> Sequence[RetrievedChunk]:
+        keywords = content_keywords(question)
+        return sorted(
+            chunks,
+            key=lambda chunk: sum(1 for keyword in keywords if keyword in chunk.text.lower()),
+            reverse=True,
+        )
 
     async def aclose(self) -> None:
         pass

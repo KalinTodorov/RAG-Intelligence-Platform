@@ -30,3 +30,7 @@ keys/
 # Downloaded EDGAR scale corpus (ticket 10): reproducible via
 # scripts/download_edgar.py; the manifest pins ids + content hashes.
 data/edgar/
+
+# Downloaded ONNX cross-encoder (ticket 15): reproducible via
+# scripts/download_reranker.py; both artifacts are SHA-256 pinned.
+models/

@@ -20,11 +20,11 @@ from app.providers import (
     Embedder,
     FakeEmbedder,
     FakeLLM,
-    IdentityReranker,
     OllamaProvider,
     Reranker,
 )
 from app.query import router as query_router
+from app.rerank import select_reranker
 from app.tracing import LangfuseTracer, Tracer
 
 logger = structlog.get_logger()
@@ -64,7 +64,7 @@ def create_app(
             shared = None if embedder is not None and llm is not None else OllamaProvider(resolved)
             app.state.embedder = embedder if embedder is not None else shared
             app.state.llm = llm if llm is not None else shared
-        app.state.reranker = reranker or IdentityReranker()
+        app.state.reranker = select_reranker(resolved, reranker)
         app.state.tracer = tracer or (
             LangfuseTracer(resolved) if resolved.langfuse_enabled else Tracer()
         )

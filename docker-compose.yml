@@ -18,6 +18,7 @@ x-app-env: &app-env
   LLM_MODEL: ${LLM_MODEL:-qwen2.5:7b-instruct}
   PROVIDER_MODE: ${PROVIDER_MODE:-ollama}
   RERANK_ENABLED: ${RERANK_ENABLED:-false}
+  RERANK_MODEL_DIR: ${RERANK_MODEL_DIR:-/app/models/reranker}
   EMBED_BATCH_SIZE: ${EMBED_BATCH_SIZE:-32}
   EMBED_CONCURRENCY: ${EMBED_CONCURRENCY:-4}
   INGEST_CONCURRENCY: ${INGEST_CONCURRENCY:-4}
@@ -96,6 +97,11 @@ services:
     ports:
       - "${API_PORT:-8000}:8000"
     environment: *app-env
+    volumes:
+      # Pinned ONNX cross-encoder (scripts/download_reranker.py), read-only.
+      # Untouched while RERANK_ENABLED=false; an empty/absent models dir is
+      # fine because the session loads lazily on first rerank.
+      - ./models:/app/models:ro
     depends_on:
       postgres:
         condition: service_healthy

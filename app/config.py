@@ -55,8 +55,10 @@ class Settings(BaseSettings):
     # "fake" swaps in the deterministic offline providers (tests, CI, eval
     # smoke, GPU-less demo); "ollama" is the real local model stack.
     provider_mode: Literal["ollama", "fake"] = "ollama"
-    # Rerank slot: off by default (spec); the ONNX cross-encoder lands later.
+    # Rerank slot: off by default (spec). When enabled, an in-process ONNX
+    # cross-encoder (scripts/download_reranker.py fetches the pinned model).
     rerank_enabled: bool = False
+    rerank_model_dir: str = "models/reranker"
     embed_batch_size: int = 32
     embed_concurrency: int = 4
     ingest_concurrency: int = 4

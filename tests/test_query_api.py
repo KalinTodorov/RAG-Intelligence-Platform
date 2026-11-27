@@ -23,13 +23,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from app.config import Settings
 from app.db.models import Chunk, Tenant
 from app.db.session import tenant_session
-from app.providers import EmbedderError
+from app.providers import EmbedderError, RerankerError
 from app.retrieval import RetrievedChunk
 from app.worker import ingest_document
 from tests.conftest import (
     BrokenLLM,
+    RecordingTracer,
     ScriptedLLM,
     app_client,
+    final_trace_output,
     post_upload,
     token_for,
     worker_ctx,
@@ -521,3 +523,60 @@ async def test_rerank_slot_is_applied_when_enabled(
     assert identity.json()["abstained"] is False
     assert identity.json()["citations"][0]["document_id"] == str(query_corpus.restricted_doc)
     assert reversed_.json()["abstained"] is True
+
+
+class BrokenReranker:
+    """Model failure on every call — the 503 path, not abstention."""
+
+    async def rerank(
+        self, question: str, chunks: Sequence[RetrievedChunk]
+    ) -> Sequence[RetrievedChunk]:
+        raise RerankerError("rerank model failed")
+
+    async def aclose(self) -> None:
+        pass
+
+
+async def test_broken_reranker_is_503_not_abstention(
+    query_corpus: QueryCorpus, jwt_keypair: tuple[str, str]
+) -> None:
+    settings = query_corpus.settings.model_copy(update={"rerank_enabled": True})
+    token = token_for("insider", jwt_keypair[0], tenant_id=str(TENANT_Q))
+    async with app_client(settings, reranker=BrokenReranker()) as client:
+        response = await client.post(
+            "/v1/query", json={"question": MERGER_QUESTION}, headers=auth(token)
+        )
+    assert response.status_code == 503
+
+
+async def test_rerank_changes_ranking_not_membership(
+    query_corpus: QueryCorpus, jwt_keypair: tuple[str, str]
+) -> None:
+    """The ACL invariant at the API seam: with the slot ON and a reranker
+    that reverses everything, the insider's top-k retrieved DOCUMENT SET is
+    exactly the rerank-off set — ranking may move, membership never does.
+    The outsider still gets zero sources: rerank cannot authorize anything
+    the retrieval SQL filtered out."""
+    token = token_for("insider", jwt_keypair[0], tenant_id=str(TENANT_Q))
+    body = {"question": MERGER_QUESTION, "top_k": 8}
+    off_settings = query_corpus.settings.model_copy(update={"rerank_enabled": False})
+    on_settings = query_corpus.settings.model_copy(update={"rerank_enabled": True})
+    off_tracer, on_tracer = RecordingTracer(), RecordingTracer()
+    async with app_client(off_settings, tracer=off_tracer) as client:
+        off = await client.post("/v1/query", json=body, headers=auth(token))
+    async with app_client(on_settings, reranker=ReversingReranker(), tracer=on_tracer) as client:
+        on = await client.post("/v1/query", json=body, headers=auth(token))
+    assert off.status_code == on.status_code == 200
+    off_ids = final_trace_output(off_tracer, off.json()["trace_id"])["retrieved_document_ids"]
+    on_ids = final_trace_output(on_tracer, on.json()["trace_id"])["retrieved_document_ids"]
+    assert set(on_ids) == set(off_ids)
+    assert set(on_ids) == {str(query_corpus.public_doc), str(query_corpus.restricted_doc)}
+
+    outsider = token_for("outsider", jwt_keypair[0], tenant_id=str(TENANT_Q))
+    async with app_client(on_settings, reranker=ReversingReranker()) as client:
+        response = await client.post(
+            "/v1/query", json={"question": MERGER_QUESTION}, headers=auth(outsider)
+        )
+    assert response.status_code == 200
+    assert response.json()["abstained"] is True
+    assert response.json()["citations"] == []

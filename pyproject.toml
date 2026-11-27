@@ -24,6 +24,9 @@ dependencies = [
     "beautifulsoup4>=4.13",
     "python-docx>=1.1",
     "langfuse>=3,<4",
+    "onnxruntime>=1.32.0",
+    "tokenizers>=0.23.3",
+    "numpy>=2.5.5",
 ]
 
 [dependency-groups]
@@ -75,7 +78,7 @@ strict = true
 files = ["app"]
 
 [[tool.mypy.overrides]]
-module = ["botocore.*", "boto3.*", "aioboto3.*"]
+module = ["botocore.*", "boto3.*", "aioboto3.*", "onnxruntime.*"]
 ignore_missing_imports = true
 
 [tool.ruff]
