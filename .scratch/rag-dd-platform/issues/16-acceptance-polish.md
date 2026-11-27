@@ -10,7 +10,7 @@ Spec of record: `specs/rag-dd-platform-v1.md` (AC-1…AC-9, NFR-4, NFR-5, govern
 
 - [x] Coverage gate at 85% (configurable), CI green end-to-end (AC-8) — gate in
       pyproject; full suite 476 passed / 97.49% at 17d90a1f; mypy + ruff green;
-      remote CI run verified after push (link in ACCEPTANCE.md)
+      remote CI green at 2a4b706 (all 4 jobs success, Actions run 46077342666)
 - [x] AC-1 re-verified: query-path responsiveness probe during 300+ document
       bulk ingestion — disposable isolated stack (docker-compose.ac1.yml),
       320/320 ready, 12,566 cheap probes 0 blocked, 278 query probes (275 cited

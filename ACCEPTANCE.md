@@ -185,7 +185,10 @@ testcontainers).
 - Full suite at the final code commit `17d90a1f` (after the two-axis review
   fixes): **476 passed, 97.49%** (gate 85); mypy strict + ruff green.
 - CI stages: lint → typecheck → eval-smoke (eval + demo smokes on fakes) →
-  testcontainers integration + coverage. Remote CI run: PENDING (push).
+  testcontainers integration + coverage. **Remote CI green end-to-end** at
+  the pushed evidence commit `2a4b706` (2026-11-27): all four jobs
+  (lint, typecheck, eval-smoke, test) completed `success` —
+  [Actions run 46077342666](https://github.com/KalinTodorov/RAG-Intelligence-Platform/actions/runs/46077342666).
 
 ### AC-9 — JSON log hygiene (request_id, no document text)
 
@@ -258,8 +261,8 @@ probes over the 20 s per-request budget, server max 40.2 s, post-warmup max
 
 ## Ticket-board checklist (ticket 16)
 
-- [x] Coverage gate at 85% (configurable); full suite green locally (AC-8);
-      remote CI: PENDING (push)
+- [x] Coverage gate at 85% (configurable); full suite green locally AND
+      remote CI green end-to-end at `2a4b706` (AC-8, run 46077342666)
 - [x] AC-1 re-verified: query-path probe during 300+ document ingestion
       (cheap surface 0 blocked; query surface met at p95; 4 cold-start
       per-request deviations documented, incl. one 503 — not an unqualified
