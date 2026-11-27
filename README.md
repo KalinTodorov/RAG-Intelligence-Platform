@@ -30,8 +30,9 @@ rules (`restricted` requires `allowed_principals`). Every query and every ingest
 is traced in self-hosted Langfuse v3, and the `trace_id` in the query response (and in
 `GET /v1/jobs/{id}`) links straight to the trace. A rate-capped EDGAR downloader scales the
 corpus to 300+ real 10-K filings, and a scripted bulk run ingests them through the normal
-upload path while probing that the API never blocks (see below). The eval harness lands in
-subsequent tickets.
+upload path while probing that the API never blocks (see below). A leak-gated eval runner
+measures retrieval, citation, and abstention quality over the frozen corpus and records
+comparable Langfuse dataset runs (see below).
 
 ## Quickstart (reviewer path)
 
@@ -207,7 +208,30 @@ additionally proven absent from every other corpus document. Unanswerable items 
 absent-fact probes checked corpus-wide (7 items) or a cross-tenant caller with no accessible
 documents (3 items). `scripts/verify_eval_dataset.py` runs the full
 323-document scan and writes `eval/verification-report.json`; CI runs the corpus-free subset.
-The freeze and dataset are **human-gated** — see `eval/README.md` for the approval record.
+The freeze and dataset are **human-gated** — see `eval/README.md` for the approval record
+(approved 2026-11-27).
+
+### Eval runner (leak-gated, comparable runs)
+
+`scripts/run_eval.py` drives the same `POST /v1/query` path as the demo over the frozen
+323-document corpus with the approved 53-item dataset, as the five seeded personas. It
+computes `retrieval_hit_rate@k` (gold document in the top-k retrieved set, read from the
+query trace), `citation_accuracy` (cited gold document + gold passage under the verifier's
+whitespace/case rule, extended bidirectionally), and `abstention_correctness`, and **tracks
+the abstention rate explicitly** —
+a monitored signal, never a failure by itself. `acl_leak_rate` is a **hard gate**: any
+restricted document retrieved or cited by an unauthorized caller (or any document unknown
+to the freeze — fail closed) fails the run regardless of every other score. CI proves the
+gate bites with a deliberately leaky reranker configuration, on both the citation and the
+retrieval-only paths.
+
+Every run is a Langfuse dataset run tagged with the git SHA and a config hash (chunk
+window, embedding model, LLM, reranker flag, prompt version, provider mode, top_k) plus
+the dataset/manifest SHA-256, with per-item scores on the app's own query traces — any two
+runs over the same dataset + config are comparable. Quality thresholds are proposed from the
+first baseline run and user-approved, never set before. CI runs a free, GPU-less eval smoke
+(`pytest -m eval_smoke`) on the deterministic fake providers over an isolated fixture
+corpus. Definitions, run instructions, and reports: `eval/README.md`, `eval/runs/`.
 
 ### Tracing (Langfuse v3)
 
@@ -319,8 +343,9 @@ as its tests land.
 | 08     | live ACL grant/revoke              | 80%  |
 | 09     | tracing (Langfuse)                 | 80%  |
 | 10     | EDGAR scale                        | 82%  |
-| 11     | corpus freeze + eval dataset (current) | 84%  |
-| 12–13  | eval runner + judge calibration    | 84%  |
+| 11     | corpus freeze + eval dataset       | 84%  |
+| 12     | eval runner + leak gate (current)  | 84%  |
+| 13     | judge calibration                  | 84%  |
 | 14     | demo walkthrough                   | 85%  |
 | 15     | reranker experiment                | 85%  |
 | 16     | acceptance polish                  | 85%  |

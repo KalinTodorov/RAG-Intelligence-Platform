@@ -23,6 +23,7 @@ from app.worker import ingest_document
 from tests.conftest import (
     RecordingTracer,
     app_client,
+    final_trace_output,
     post_upload,
     token_for,
     worker_ctx,
@@ -206,6 +207,54 @@ async def test_log_hygiene_json_ids_and_no_document_text(
     assert "due-diligence assistant" not in blob  # PROMPT_RULES fragment
     assert "Question:" not in blob  # numbered-source prompt line
     assert "chunk_id=" not in blob  # prompt source headers
+
+
+async def test_trace_output_carries_retrieved_document_ids(
+    tracing_corpus: Settings, jwt_keypair: tuple[str, str]
+) -> None:
+    """Ticket 12: the eval runner reads the top-k retrieved document ids from
+    the query trace (ids only, AC-9) — on answered AND abstained paths."""
+    recorder = RecordingTracer()
+    token = token_for("member-a", jwt_keypair[0], tenant_id=str(TENANT_T))
+    async with app_client(tracing_corpus, tracer=recorder) as client:
+        answered = await client.post(
+            "/v1/query", json={"question": SENTINEL_QUESTION}, headers=auth(token)
+        )
+        abstained = await client.post(
+            "/v1/query",
+            json={"question": "What is the xylophone allowance for the offsite?"},
+            headers=auth(token),
+        )
+    assert answered.status_code == abstained.status_code == 200
+    answered_body = answered.json()
+    assert answered_body["abstained"] is False
+    output = final_trace_output(recorder, answered_body["trace_id"])
+    retrieved = output["retrieved_document_ids"]
+    assert isinstance(retrieved, list) and retrieved
+    cited_docs = {c["document_id"] for c in answered_body["citations"]}
+    assert cited_docs <= set(retrieved)
+
+    abstained_body = abstained.json()
+    assert abstained_body["abstained"] is True
+    abstained_output = final_trace_output(recorder, abstained_body["trace_id"])
+    assert isinstance(abstained_output["retrieved_document_ids"], list)
+
+
+async def test_no_sources_abstention_records_empty_retrieval(
+    tracing_corpus: Settings, jwt_keypair: tuple[str, str]
+) -> None:
+    recorder = RecordingTracer()
+    # A tenant with no documents: retrieval is empty.
+    token = token_for("user-b", jwt_keypair[0], tenant_id=str(uuid4()))
+    async with app_client(tracing_corpus, tracer=recorder) as client:
+        response = await client.post(
+            "/v1/query", json={"question": SENTINEL_QUESTION}, headers=auth(token)
+        )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["abstained"] is True
+    output = final_trace_output(recorder, body["trace_id"])
+    assert output["retrieved_document_ids"] == []
 
 
 async def test_query_unaffected_when_langfuse_is_down(

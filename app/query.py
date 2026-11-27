@@ -65,9 +65,21 @@ class QueryResponse(BaseModel):
     trace_id: str
 
 
-def _abstain(root: Span, explanation: str, reason: str, trace_id: str) -> QueryResponse:
+def _abstain(
+    root: Span,
+    explanation: str,
+    reason: str,
+    trace_id: str,
+    retrieved_document_ids: list[str],
+) -> QueryResponse:
     logger.info("query_abstained", reason=reason)
-    root.update_trace(output={"abstained": True, "reason": reason})
+    root.update_trace(
+        output={
+            "abstained": True,
+            "reason": reason,
+            "retrieved_document_ids": retrieved_document_ids,
+        }
+    )
     return QueryResponse(answer=explanation, abstained=True, citations=[], trace_id=trace_id)
 
 
@@ -119,8 +131,11 @@ async def query(request: Request, body: QueryRequest) -> QueryResponse:
                 with tracer.span("rerank"):
                     chunks = list(await reranker.rerank(body.question, chunks))
             top = chunks[: body.top_k]
+            # Ids only (AC-9): the eval runner reads the top-k retrieved set
+            # from the trace for retrieval_hit_rate@k and the leak gate.
+            retrieved_document_ids = list(dict.fromkeys(str(c.document_id) for c in top))
             if not top:
-                return _abstain(root, NO_SOURCES, "no_sources", trace_id)
+                return _abstain(root, NO_SOURCES, "no_sources", trace_id, [])
             with tracer.span("generate", metadata={"model": settings.llm_model}) as generate_span:
                 generated = await structured_generation(llm, build_prompt(body.question, top))
                 generate_span.update(output={"valid_output": generated is not None})
@@ -130,14 +145,22 @@ async def query(request: Request, body: QueryRequest) -> QueryResponse:
             raise HTTPException(status_code=503, detail="model service unavailable") from exc
 
         if generated is None:
-            return _abstain(root, INVALID_OUTPUT, "invalid_output", trace_id)
+            return _abstain(
+                root, INVALID_OUTPUT, "invalid_output", trace_id, retrieved_document_ids
+            )
         with tracer.span("verify") as verify_span:
             citations = verify_citations(generated.claims, top)
             verify_span.update(
                 output={"claims": len(generated.claims), "citations": len(citations)}
             )
         if not citations:
-            return _abstain(root, NO_VERIFIED_CITATIONS, "no_verified_citations", trace_id)
+            return _abstain(
+                root,
+                NO_VERIFIED_CITATIONS,
+                "no_verified_citations",
+                trace_id,
+                retrieved_document_ids,
+            )
         logger.info("query_answered", citation_count=len(citations))
         root.update_trace(
             output={
@@ -145,6 +168,7 @@ async def query(request: Request, body: QueryRequest) -> QueryResponse:
                 "answer": generated.answer,
                 "citation_count": len(citations),
                 "chunk_ids": [str(citation.chunk_id) for citation in citations],
+                "retrieved_document_ids": retrieved_document_ids,
             }
         )
         return QueryResponse(

@@ -46,6 +46,7 @@ class DocumentSummary(BaseModel):
 
     id: UUID
     title: str
+    content_hash: str
     visibility: str
     status: str
     created_at: datetime

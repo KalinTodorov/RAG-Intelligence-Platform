@@ -189,6 +189,11 @@ services:
     environment:
       OLLAMA_MODELS: /tmp/models
       HOME: /tmp
+      # Ticket-12 baseline finding: the default 4096 context truncates a
+      # top_k=8 prompt of 600-token chunks (~5k tokens) — sources get
+      # discarded mid-generation. 8192 fits prompt + answer and the 8 GB
+      # VRAM budget (7B Q4 ~4.7 GB + KV ~0.5 GB + nomic-embed ~0.3 GB).
+      OLLAMA_CONTEXT_LENGTH: "8192"
     volumes:
       # Mounted at /tmp (mode 1777 in the image) so the fresh named volume
       # inherits world-writable permissions and the non-root server can write.

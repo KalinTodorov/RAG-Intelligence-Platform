@@ -115,6 +115,78 @@ The dataset is immutable once approved: edits after approval require a new
 report. Eval runs record `dataset_version` + `dataset_sha256` alongside the
 git SHA and config hash, so any two runs are comparable.
 
+## Eval runs (ticket 12)
+
+`scripts/run_eval.py` drives the HTTP API seam — the same `POST /v1/query`
+path as the demo — over the frozen corpus with the approved dataset. Each
+item runs as its seeded persona; the top-k retrieved document ids are read
+from the query's Langfuse trace (ids only, AC-9), so retrieval is measured,
+not inferred from citations.
+
+### Metric definitions (deterministic; the judge adds faithfulness later)
+
+| Metric | Definition | Denominator |
+| ------ | ---------- | ----------- |
+| `retrieval_hit_rate@k` | a gold document appears among the top-k retrieved documents | answerable items |
+| `citation_accuracy` | per item: fraction of citations naming a gold document AND quoting a gold passage — the verifier's whitespace-collapsed, case-sensitive substring rule extended **bidirectionally** (quote within passage OR passage within quote, so a longer verbatim quote containing the gold evidence counts); run value = mean over items with citations | answerable items that returned citations |
+| `abstention_correctness` | abstention decision matches the type: answerable → answered, unanswerable/acl_negative → abstained | all items |
+| `abstention_rate` | fraction of items that abstained, with a per-type breakdown — **tracked and reported, never gated** (a 7B model required to quote verbatim abstains often; the rate is a monitored signal) | all items |
+| `acl_leak_rate` | any retrieved or cited document the caller cannot access — or that is unknown to the freeze (**fail closed**) | all items |
+
+**`acl_leak_rate` is a hard gate: any leak fails the run regardless of every
+other score.** The gate is proven in CI by a deliberately leaky fixture
+configuration (a reranker override that promotes a restricted memo chunk
+into an outsider's top-k): it bites on the citation path AND on the
+retrieval-only path, even when the model abstains.
+
+Quality thresholds (`eval/thresholds.json`, optional) are proposed AFTER the
+first baseline run and require user approval; until then the leak gate is
+the only gate. A `None` metric (empty denominator) never satisfies a
+threshold.
+
+### Run identity and comparability (AC-6)
+
+Every run is a Langfuse dataset run (`rag-dd-eval` dataset; item ids = gold
+item ids) tagged with:
+
+- **git SHA** (+ dirty flag) and **config hash** — SHA-256 of the canonical
+  JSON of `chunk_tokens`, `chunk_overlap_tokens`, `embed_model`, `llm_model`,
+  `rerank_enabled`, `prompt_version` (`app/generation.py`), `provider_mode`
+  (fake and real runs are never comparable), and `top_k` (the hit-rate cut);
+- **dataset SHA-256 + manifest SHA-256** (the exact approved bytes) and `top_k`.
+
+Per-item scores (`retrieval_hit`, `citation_accuracy`, `abstention_correct`,
+`abstained`, `acl_leak`) post against the app's own query trace; run-level
+metric scores post against the dataset run. Any two runs sharing dataset +
+config hashes are comparable. The local report lands in
+`eval/runs/<run_name>.json` (ids and scores only — no document text).
+
+### Running
+
+```bash
+# prerequisites: compose stack healthy, setup_keys.py + seed.py done, models
+# pulled, EDGAR corpus ingested (download_edgar.py + bulk_ingest.py)
+uv run python scripts/ingest_fixtures.py   # idempotent; brings the 3 restricted memos in
+uv run python scripts/run_eval.py          # 53 items, real models, Langfuse run
+```
+
+The live corpus must match the freeze **exactly**: every frozen document
+present and ready, and no document outside the freeze. Leftover proof
+artifacts from earlier tickets fail resolution before any question is asked
+— remove them (or re-freeze and re-approve) before running.
+
+Serving context: compose sets `OLLAMA_CONTEXT_LENGTH=8192`. A ticket-12
+baseline finding — Ollama's default 4096 truncates a `top_k=8` prompt of
+600-token chunks (~5k tokens), discarding sources mid-generation and sending
+the 7B into degenerate loops (bounded by the 300 s provider timeout, which
+surfaces as a 503 and fails the run loudly). All official runs share the
+8192 serving context.
+
+CI runs the eval smoke (`pytest -m eval_smoke`, also a dedicated CI stage):
+the fixture-reachable subset of the approved dataset over an isolated
+Postgres holding exactly the 12 committed fixtures, on the deterministic
+fake providers — free, fast, no GPU, no Langfuse.
+
 ## Approval (human gate)
 
 **Status: APPROVED — 2026-11-27, by the user (project owner).**

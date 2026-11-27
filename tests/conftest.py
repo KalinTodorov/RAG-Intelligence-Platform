@@ -31,6 +31,8 @@ from alembic import command
 from app.config import Settings
 from app.db.bootstrap import APP_DB_ROLE, ensure_app_role
 from app.db.models import Tenant
+from app.evalkit import EvalItem
+from app.evalrun import ItemScore, RunReport
 from app.main import create_app
 from app.personas import PERSONAS, TENANT_A_ID, TENANT_A_NAME, TENANT_B_ID, TENANT_B_NAME
 from app.providers import LLM, Embedder, FakeEmbedder, LLMError, Reranker
@@ -335,6 +337,44 @@ class RecordingTracer(Tracer):
             yield _RecordingSpan(updates)
         finally:
             self._parent.reset(token)
+
+
+def final_trace_output(tracer: RecordingTracer, trace_id: str) -> dict[str, Any]:
+    """The last non-None update_trace output — Langfuse merges updates, so
+    the final output is what a REST trace fetch would return."""
+    trace = next(t for t in tracer.traces if t["trace_id"] == trace_id)
+    outputs = [
+        u["update_trace"]["output"]
+        for u in trace["updates"]
+        if "update_trace" in u and u["update_trace"]["output"] is not None
+    ]
+    return outputs[-1]
+
+
+class RecordedTraceReader:
+    """Reads the final trace output from a RecordingTracer — the CI counterpart
+    of the live LangfuseTraceReader (same retrieved_document_ids contract)."""
+
+    def __init__(self, tracer: RecordingTracer) -> None:
+        self._tracer = tracer
+
+    async def retrieved_document_ids(self, trace_id: str) -> list[str]:
+        return list(final_trace_output(self._tracer, trace_id)["retrieved_document_ids"])
+
+
+class RecordingRunRecorder:
+    """In-memory RunRecorder: records per-item scores and final reports so
+    tests can assert what a live run would post to Langfuse."""
+
+    def __init__(self) -> None:
+        self.items: list[tuple[EvalItem, ItemScore]] = []
+        self.reports: list[RunReport] = []
+
+    async def record_item(self, item: EvalItem, score: ItemScore) -> None:
+        self.items.append((item, score))
+
+    async def finalize(self, report: RunReport) -> None:
+        self.reports.append(report)
 
 
 class ScriptedLLM:

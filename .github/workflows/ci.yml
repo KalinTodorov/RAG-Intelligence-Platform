@@ -31,6 +31,21 @@ jobs:
       - run: uv sync --frozen
       - run: uv run mypy
 
+  eval-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.9.15"
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --frozen
+      # Ticket 12: the eval runner over the frozen fixture corpus on the
+      # deterministic fake providers — free, fast, no GPU, no Langfuse.
+      # Includes the deliberately leaky configuration proving the ACL gate.
+      - run: uv run pytest -m eval_smoke -q
+
   test:
     runs-on: ubuntu-latest
     steps:

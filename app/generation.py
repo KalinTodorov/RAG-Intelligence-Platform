@@ -47,6 +47,10 @@ def collapse_whitespace(text: str) -> str:
     return " ".join(text.split())
 
 
+# Bump when PROMPT_RULES or the source format changes: eval runs fingerprint
+# it into the config hash so runs across prompt revisions stay comparable.
+PROMPT_VERSION = "1"
+
 PROMPT_RULES = (
     "You are a due-diligence assistant. Answer the question using ONLY the numbered "
     "sources below.\n"

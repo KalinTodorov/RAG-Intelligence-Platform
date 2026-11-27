@@ -134,6 +134,19 @@ async def test_member_sees_tenant_wide_only(
     assert B_PUBLIC_TITLE not in titles
 
 
+async def test_list_exposes_content_hash_for_the_freeze_join(
+    client: httpx.AsyncClient, jwt_keypair: tuple[str, str]
+) -> None:
+    """Ticket 12: the eval runner resolves corpus_key -> sha256 -> document_id
+    through this endpoint (the freeze's documented stable join)."""
+    token = token_for("insider", jwt_keypair[0])
+    response = await client.get("/v1/documents", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+    by_title = {doc["title"]: doc for doc in response.json()}
+    assert by_title[A_PUBLIC_TITLE]["content_hash"] == "1" * 64
+    assert by_title[A_RESTRICTED_TITLE]["content_hash"] == "2" * 64
+
+
 async def test_insider_sees_restricted_too(
     client: httpx.AsyncClient, jwt_keypair: tuple[str, str]
 ) -> None:
@@ -214,6 +227,7 @@ async def test_document_summary_shape(
     response = await client.get("/v1/documents", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200
     for doc in response.json():
-        assert set(doc) == {"id", "title", "visibility", "status", "created_at"}
+        assert set(doc) == {"id", "title", "content_hash", "visibility", "status", "created_at"}
+        assert len(doc["content_hash"]) == 64
         assert doc["visibility"] in ("tenant", "restricted")
         assert doc["status"] in ("pending", "processing", "ready", "failed")

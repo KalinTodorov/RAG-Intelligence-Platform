@@ -52,6 +52,9 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-ra"
+markers = [
+    "eval_smoke: the ticket-12 eval smoke — runner over the frozen fixture corpus on fake providers (free, GPU-less, Langfuse-free)",
+]
 
 [tool.coverage.run]
 source = ["app"]
