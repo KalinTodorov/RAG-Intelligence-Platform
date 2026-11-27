@@ -13,6 +13,7 @@ from app.edgar import (
     Filing,
     ManifestEntry,
     RateLimiter,
+    blocked_records,
     build_user_agent,
     interleave_filings,
     is_blocked,
@@ -337,3 +338,19 @@ def test_query_outcomes_counts_answered_abstained_failed() -> None:
     ]
     assert query_outcomes(records) == {"answered": 2, "abstained": 1, "failed": 2}
     assert query_outcomes([]) == {"answered": 0, "abstained": 0, "failed": 0}
+
+
+def test_blocked_records_keeps_the_tail_events_with_their_budgets() -> None:
+    # The report must be self-contained evidence: the blocked records themselves
+    # (not just counts) survive, each judged against its endpoint's budget.
+    records = [
+        {"endpoint": "healthz", "error": None, "status": 200, "ms": 10.0},
+        {"endpoint": "list", "error": None, "status": 200, "ms": 6000.0},
+        {"endpoint": "query", "error": None, "status": 200, "ms": 12_000.0},
+        {"endpoint": "query", "error": "ReadTimeout", "status": None, "ms": 50_000.0},
+        {"endpoint": "query", "error": None, "status": 503, "ms": 19_700.0},
+    ]
+    kept = blocked_records(records, 5000.0, query_max_latency_ms=20_000.0)
+    assert kept == [records[1], records[3], records[4]]
+    assert blocked_records(records, 5000.0) == [records[1], records[2], records[3], records[4]]
+    assert blocked_records([], 5000.0) == []

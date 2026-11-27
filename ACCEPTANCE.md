@@ -1,0 +1,214 @@
+# Acceptance report — ticket 16 (definition of done, re-verified)
+
+Spec of record: [`specs/rag-dd-platform-v1.md`](specs/rag-dd-platform-v1.md) (v1.3).
+Every acceptance criterion below was re-verified for ticket 16 with recorded
+evidence — not carried over on trust from earlier tickets. Test evidence is
+reproducible with `uv run pytest` (the CI commands); live evidence was captured
+on the dev laptop (RTX 4060 8 GB, 32 GB RAM, Docker/WSL2, real Ollama providers)
+against the compose stack.
+
+Verification date: 2026-11-27. Implementation commit: `026196a` (ticket 16
+part 1); evidence commit: PENDING.
+
+## Acceptance criteria
+
+### AC-1 — 300+ document bulk ingestion without blocking API requests
+
+**Re-verified through the QUERY PATH** (ticket 10's probe could only use
+list/jobs/healthz; the query path is the actual user-facing guarantee).
+
+Method: upload dedup reuses already-ready documents *without* re-ingesting, so
+an honest re-run needs genuinely new documents. A disposable isolated compose
+project (`docker-compose.ac1.yml`, committed) was started with fresh volumes
+and alternate host ports (api `:8001`), sharing the main stack's Ollama and
+running without Langfuse. The frozen main-stack corpus, eval evidence, and
+Langfuse runs were untouched. After seeding tenants and ingesting the 12
+committed fixtures, `scripts/bulk_ingest.py --api http://localhost:8001`
+uploaded all 320 EDGAR filings through the normal upload path while TWO probe
+tasks ran concurrently with the whole ingestion:
+
+- cheap probes: `GET /healthz`, `GET /v1/documents`, `GET /v1/jobs/{id}` every
+  0.5 s (5 s blocked budget, as in ticket 10);
+- **query probe**: `POST /v1/query` (the approved `ans-aapl-fy24-segments`
+  item as member-a), one in flight at a time, judged against a 20 s budget
+  (~1.6× the measured idle query p95 of 12.48 s).
+
+**Result (2026-11-27, git `026196a`): the guarantee holds at p95; a
+cold-start tail is documented, not hidden.** The script exited non-zero
+because its strict per-request budget flagged 4 tail probes (below) — the
+NFR-5 acceptance numbers are p95-based, and both p95 targets hold.
+
+- **320/320 documents ready, 0 failed** (311 genuinely ingested + 9 dedup
+  reuses); wall clock 2688 s (~45 min), upload phase 56 s.
+- **12,566 cheap probes, 0 blocked** — healthz p95 47 ms, list p95 187 ms,
+  jobs p95 125 ms (ticket 10's probe surface, same 5 s budget).
+- **278 query probes: 275 answered with citations, 0 abstentions** — query
+  p50 8.58 s / **p95 11.41 s**, holding the idle-range p95 (12.48 s) throughout
+  the ingestion. Upload p95 2.45 s (n=320).
+- **4 tail probes (1.4%) exceeded the provisional 20 s per-request budget,
+  all in the first ~4 minutes** (Ollama cold start + peak embed contention):
+  two queries completed server-side at 39.2/40.2 s but exceeded the probe's
+  then-30 s transport ceiling; one completed at 23.7 s; one returned the
+  designed 503 provider-error surface. After warm-up: max 13.2 s over 262
+  queries. The query path was never structurally starved — no queue collapse,
+  no sustained degradation; the cheap surface never blocked at all.
+- Instrument fixes from this run's findings: transport ceiling now budget +
+  30 s; reports persist `blocked_records`. The four events are recorded with
+  request ids and true server durations in the committed report's
+  `server_side_tail_analysis`.
+
+Evidence: `eval/ac1-bulk-ingest-report.json` (distilled from
+`data/edgar/ac1-bulk-ingest-report.json`; raw per-probe records stay
+git-ignored with the corpus). Method + reproduction: `eval/README.md`
+"AC-1 re-verification". NFR-5 targets derived from these measurements:
+[README "Latency targets"](README.md#latency-targets-nfr-5).
+
+### AC-2 — acl_leak_rate = 0 on the full eval run
+
+PENDING — official acceptance run over the frozen 323-document corpus, 53
+items, real providers + judge (report in `eval/runs/`, link below). The gate
+is also proven to bite in CI by a deliberately leaky configuration
+(`tests/test_evalrun.py`, both the citation and retrieval-only paths).
+
+### AC-3 — tenant isolation with RLS and with the SQL predicate alone
+
+Re-verified by the full suite (seam 4 + seam 1):
+
+- `tests/test_rls_backstop.py` — direct SQL as the non-owner app role: unset
+  tenant setting → zero rows without error; a query omitting the tenant filter
+  returns only the setting tenant; a reused pooled connection after the
+  transaction-local set reverts fails closed (the NULLIF refinement);
+  explicit cross-tenant filter returns nothing; the app role cannot bypass
+  RLS; WITH CHECK rejects cross-tenant inserts; chunks carry the same
+  backstop.
+- `tests/test_retrieval_acl.py::test_cross_tenant_predicate_alone_holds_without_rls`
+  — isolation with the SQL predicate ALONE (RLS disabled).
+- `tests/test_retrieval_acl.py::test_retrieval_shaped_query_without_tenant_filter_is_backstopped_by_rls`
+  — the RLS backstop under a retrieval-shaped query.
+- `tests/test_acl_predicate.py` + `tests/test_retrieval_properties.py` —
+  hypothesis properties: no unauthorized chunk id ever returned for random
+  principals/documents.
+
+### AC-4 — ACL change effective on the very next query
+
+PENDING — live demo re-run (`scripts/demo.py`): grant flips the outsider's
+abstention to a verbatim memo citation, revoke restores the abstention;
+transcript excerpt in README. Suite: `tests/test_acl_patch_api.py` (admin-only,
+atomic document+chunks update, next-query effect, member 403).
+
+### AC-5 — verifier rejects fabricated ids and altered quotes
+
+Re-verified by the full suite:
+
+- `tests/test_generation.py` — fabricated chunk id rejected; altered quote
+  rejected; case-sensitive matching; whitespace collapsed on both sides;
+  whitespace-only quote rejected; mixed claims keep only verifiable pairs;
+  hypothesis property `test_verifier_never_returns_unauthorized_or_nonverbatim_citations`.
+- `tests/test_query_api.py` — the same rejections end-to-end through the API
+  (`test_fabricated_chunk_id_from_llm_is_rejected_end_to_end`,
+  `test_altered_quote_from_llm_is_rejected_end_to_end`); zero surviving
+  citations → abstention, never a guess.
+
+### AC-6 — comparable tagged Langfuse runs
+
+PENDING — the acceptance run shares the dataset SHA-256 + manifest SHA-256
+with the ticket-12/13/15 runs and the reranker-off config fingerprint
+`bd56144f`; git SHA + config hash + dataset/manifest hashes ride in the run
+metadata; per-item scores on the app's own query traces, run-level scores on
+the dataset run (verified in ClickHouse — the REST read API never lists
+trace-less scores, see `eval/README.md`). Comparability machinery re-verified
+by `tests/test_evalrun.py` (config hash fields, fingerprint stability).
+
+### AC-7 — full compose stack (incl. Langfuse) with one command; readyz healthy
+
+PENDING — `docker compose down` + `docker compose up --build -d` on the main
+stack (all 13 services incl. the Langfuse v3 quartet), then `GET /readyz` →
+200 with database/redis/object_store ok. Suite:
+`tests/test_readiness_integration.py` (real dependencies via testcontainers).
+
+### AC-8 — coverage gate (85%, configurable), CI green
+
+- Gate: `pyproject.toml [tool.coverage.report] fail_under = 85` (configurable);
+  CI runs `pytest --cov=app --cov-report=term-missing --cov-report=xml`
+  (`.github/workflows/ci.yml`).
+- Full suite at the implementation commit: **475 passed, 97.49%** (gate 85).
+- CI stages: lint → typecheck → eval-smoke (eval + demo smokes on fakes) →
+  testcontainers integration + coverage. Remote CI run: PENDING (push).
+
+### AC-9 — JSON log hygiene (request_id, no document text)
+
+Re-verified by the full suite:
+
+- `tests/test_tracing.py::test_log_hygiene_json_ids_and_no_document_text` —
+  every line structlog JSON with request_id/trace_id (+tenant_id once
+  authenticated); document text and raw prompts never logged.
+- `tests/test_tracing.py::test_auth_and_embed_query_spans_carry_id_count_payloads`
+  — span payloads ids/counts/model names only.
+- `tests/test_request_logging.py` — request lines JSON with request_id, failed
+  requests included; `tests/test_documents_api.py::test_request_logs_carry_tenant_id_only_when_authenticated`.
+- Live: PENDING (verify_tracing.py — response trace ids resolve to real traces
+  with all FR-17 spans).
+
+## Non-functional requirements
+
+### NFR-2 — non-root containers with health checks
+
+Verified live (`docker inspect` on every running container, both projects):
+api/worker `app` (uid 10001, Dockerfile `USER app`), postgres `postgres`,
+redis `redis`, seaweedfs `1000:1000`, ollama `1000:1000`, langfuse-web
+`nextjs`, langfuse-worker `expressjs`, langfuse-clickhouse `101:101`,
+langfuse-postgres `postgres`. Health checks in compose for every long-running
+service; api/worker healthchecks hit `/healthz` / `arq --check`.
+
+### NFR-3 — environment-only configuration, pinned lockfile, no secrets in code
+
+- `app/config.py` — pydantic-settings, env-only (`.env` is a shell-style env
+  file, git-ignored; `.env.example` committed with local-demo defaults).
+- `git check-ignore`: `.env`, `keys/jwt_private.pem`, `data/edgar/` ignored;
+  `uv.lock`, `.env.example`, `LICENSE` tracked. Compose secrets are documented
+  local-demo defaults, overridable via env.
+- `uv sync --frozen` in CI and the Dockerfile; image pins
+  (`pgvector 0.8.0-pg16`, `redis 7.4-alpine`, `seaweedfs 4.55`,
+  `ollama 0.40.18`, `langfuse 3.227.1`, `clickhouse 26.3.62.3`,
+  `postgres 17.12-alpine`); model artifacts SHA-256-pinned by the download
+  scripts.
+
+### NFR-4 — near-zero cost, fully local stack
+
+No paid APIs or services anywhere: Ollama local models (GPU), self-hosted
+Langfuse v3, committed fixtures for an instant offline demo, deterministic
+fake providers so CI never needs Ollama/GPU. Idle footprint ≈ 8.8 GiB
+(measured, README "Tracing"). The whole reviewer path runs on one laptop.
+(Reading note: the consolidated spec carries the cost/locality constraint as
+the governing trade-off rule and user stories 47–53; the ticket's NFR-4 label
+maps to it.)
+
+### NFR-5 — latency targets defined from measured baseline
+
+Defined from the measured baselines (never assumed), on the dev laptop with
+real Ollama providers:
+
+| Path | Measured baseline | Target (p95) |
+| ---- | ----------------- | ------------ |
+| Query, idle | 12.48 s (ticket-15 off run, 53 items, Langfuse traces) | **≤ 15 s** |
+| Query, during 320-doc ingestion | 11.41 s (ticket-16 AC-1 re-run, 278 probes) | **≤ 15 s** |
+| Upload (202) | 2.45 s (ticket-16 AC-1 re-run, 320 uploads) | **≤ 3 s** |
+
+p95 targets, not per-request ceilings; the measured cold-start tail (4/278
+probes over the 20 s per-request budget, server max 40.2 s, post-warmup max
+13.2 s) is documented in AC-1 above and in README "Latency targets (NFR-5)".
+
+## Ticket-board checklist (ticket 16)
+
+- [x] Coverage gate at 85% (configurable); full suite green locally (AC-8);
+      remote CI: PENDING
+- [x] AC-1 re-verified: query-path probe during 300+ document ingestion
+      (p95 guarantee holds; cold-start tail documented)
+- [ ] AC-2…AC-7, AC-9 re-verified with recorded evidence
+- [x] Query p95 / upload p95 targets defined from measured baseline (NFR-5)
+- [ ] README: architecture diagram, trade-offs, scope cuts, demo transcript,
+      eval results + run links, judge agreement
+- [ ] Full compose stack starts with one command; readyz healthy (AC-7)
+- [x] Non-root containers, env-only secrets, pinned lockfile (NFR-2, NFR-3)
+- [x] Spec filable as a GitHub issue once gh/token exist (tracker fallback
+      noted in the spec's publication note; repo exists, gh absent)

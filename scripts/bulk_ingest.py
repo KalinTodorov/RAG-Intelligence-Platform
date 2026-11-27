@@ -41,6 +41,7 @@ import jwt
 
 from app.edgar import (
     ManifestEntry,
+    blocked_records,
     latency_summary,
     parse_manifest,
     probe_stats,
@@ -56,9 +57,10 @@ TERMINAL = frozenset({"ready", "failed"})
 DEFAULT_PROBE_QUESTION = (
     "What are Apple's reportable segments according to its fiscal 2024 Form 10-K?"
 )
-# Provisional query budget ~1.6x the measured idle query p95 (12.48 s, the
-# ticket-15 reranker-off run). The NFR-5 target is defined AFTER this run's
-# measurements; the budget only classifies probes during the run.
+# Per-probe tail flag ~1.6x the measured idle query p95 (12.48 s, ticket 15).
+# The NFR-5 target is p95-based (<= 15 s, defined from the ticket-16 measured
+# baselines: README "Latency targets"); this stricter per-request budget only
+# classifies individual probes during the run.
 DEFAULT_MAX_QUERY_LATENCY_MS = 20_000.0
 
 
@@ -159,7 +161,10 @@ class QueryProbe:
         self._client = client
         self._headers = headers
         self._question = question
-        self._timeout_s = budget_ms / 1000.0 + 10.0
+        # Transport ceiling well above the budget so the BUDGET classifies a
+        # slow query, not the transport: the ticket-16 run's 30 s ceiling cut
+        # off two queries the server completed at 39-40 s (cold-start tail).
+        self._timeout_s = budget_ms / 1000.0 + 30.0
         self._interval = interval
         self.records: list[dict[str, Any]] = []
         self._stop = asyncio.Event()
@@ -340,6 +345,9 @@ async def main() -> None:
         "probe": stats,
         "probe_question": args.probe_question,
         "query_outcomes": outcomes,
+        "blocked_records": blocked_records(
+            probe_records, args.max_probe_latency_ms, query_max_latency_ms=args.max_query_latency_ms
+        ),
         "max_probe_latency_ms": args.max_probe_latency_ms,
         "max_query_latency_ms": args.max_query_latency_ms,
         "documents": [results[e.accession] for e in entries],

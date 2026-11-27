@@ -13,6 +13,7 @@ demo) may run on unapproved gold. See "Approval" below.
 | `verification-report.json` | Programmatic verification evidence for the exact dataset bytes |
 | `thresholds.json`        | Approved regression floors, proposed from the baseline runs    |
 | `runs/*.json`            | Local run reports — ids and scores only, no document text      |
+| `ac1-bulk-ingest-report.json` | AC-1 query-path re-verification evidence (ticket 16)      |
 | `calibration-v1.json`    | Judge calibration sample: 20 items / 31 claims, human-approved |
 | `calibration-v1-review.md` | Readable review sheet for the calibration gate               |
 | `calibration-report.json` | Judge–human agreement on the approved sample                  |
@@ -431,6 +432,74 @@ uv run python scripts/run_eval.py
 uv run python scripts/run_eval.py
 uv run python .scratch/rerank_latency.py eval/runs/<off>.json eval/runs/<on>.json
 ```
+
+## AC-1 re-verification through the query path (ticket 16)
+
+Ticket 10's bulk-ingestion probe could only exercise `healthz`/list/jobs — the
+query path is the actual user-facing AC-1 guarantee ("queries keep working
+while hundreds of documents are being ingested"). Ticket 16 re-ran the proof
+with a concurrent `POST /v1/query` probe.
+
+**Why a disposable stack:** upload dedup reuses already-ready documents
+WITHOUT re-ingesting, so re-running `bulk_ingest.py` against the populated
+main database would measure an idle API. `docker-compose.ac1.yml` (committed)
+starts an isolated compose project (`-p rag-ac1`) with fresh project-namespaced
+volumes and alternate host ports (api `:8001`, postgres `:5433`, redis `:6380`,
+S3 `:8334`), sharing the main stack's Ollama via `host.docker.internal:11434`
+(models already resident — no second GPU reservation) and running without
+Langfuse. The frozen main-stack corpus, the eval evidence chain, and every
+Langfuse run stay untouched; `down -v` removes the proof stack afterwards.
+
+**Probe design:** two concurrent tasks — the cheap probes keep ticket 10's
+0.5 s sampling and 5 s blocked budget; the query probe runs one query in
+flight at a time (the approved `ans-aapl-fy24-segments` item as member-a,
+answerable from the committed AAPL fixture throughout) against its own 20 s
+budget (~1.6× the measured idle query p95 of 12.48 s). A probe is blocked if
+it errors, times out, returns non-200, or exceeds its budget. Query records
+carry the `abstained` flag and citation count — answered AND abstained are
+healthy query-path outcomes. Per-upload latencies are recorded for the NFR-5
+upload baseline.
+
+Reproduce (cmd.exe; main stack up with models pulled, identity setup done,
+EDGAR corpus downloaded):
+
+```bat
+set "API_PORT=8001" && set "POSTGRES_PORT=5433" && set "REDIS_PORT=6380" && set "S3_PORT=8334" && docker compose -p rag-ac1 -f docker-compose.yml -f docker-compose.ac1.yml up -d --build migrate api worker postgres redis seaweedfs
+set "MIGRATION_DATABASE_URL=postgresql+asyncpg://rag:rag@localhost:5433/rag" && uv run python scripts/seed.py
+uv run python scripts/ingest_fixtures.py --api http://localhost:8001
+uv run python scripts/bulk_ingest.py --api http://localhost:8001 --report data/edgar/ac1-bulk-ingest-report.json
+uv run python .scratch/distill_ac1_report.py
+docker compose -p rag-ac1 -f docker-compose.yml -f docker-compose.ac1.yml down -v
+```
+
+**Result (2026-11-27, git `026196a`, real Ollama on the dev laptop):**
+
+- **320/320 documents `ready`, 0 failed** (311 genuinely ingested + 9 dedup
+  reuses of the byte-identical fixtures); wall clock 2688 s, upload phase 56 s.
+- Cheap probes: **12,566 hits, 0 blocked** — healthz p50/p95/max = 15/47/656 ms
+  (n=4189), list = 62/187/656 ms (n=4189), jobs = 32/125/688 ms (n=4188).
+- Query probes: **n=278, 275 answered with citations, 0 abstentions, 3 failed**
+  — p50 8.58 s / **p95 11.41 s** (client view), i.e. under-load p95 ≈ the idle
+  p95 (12.48 s). Upload latency (accepted, n=320): p50 1.30 s / **p95 2.45 s** /
+  max 4.97 s.
+- **4 blocked query probes (1.4%), all in the first ~4 minutes** (cold start +
+  peak embed contention): two queries COMPLETED server-side at 39.2/40.2 s but
+  exceeded the probe's then-30 s transport ceiling (client ReadTimeout), one
+  completed at 23.7 s (over the provisional 20 s budget), one returned the
+  designed 503 provider-error surface at 19.7 s. Server-side p50/p95/max =
+  8.58/11.58/40.16 s over 279 requests; after warm-up the max was 13.2 s
+  (262 queries). The query path was never structurally starved.
+- Instrument fixes landed from this run's findings: the probe transport
+  ceiling is now budget + 30 s (measure the true tail instead of cutting it
+  off), and reports persist `blocked_records` so the evidence is
+  self-contained. This run's four events are recorded in the committed
+  report's `server_side_tail_analysis` (captured from the api logs with
+  request ids before teardown).
+
+Committed evidence: `eval/ac1-bulk-ingest-report.json` (ids + stats only,
+AC-9; raw per-probe records stay git-ignored with the corpus). The NFR-5
+latency targets derived from these measurements (query p95 ≤ 15 s, upload
+p95 ≤ 3 s): README "Latency targets (NFR-5)".
 
 ## Approval (human gate)
 

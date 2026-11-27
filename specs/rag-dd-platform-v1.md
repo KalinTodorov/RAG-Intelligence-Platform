@@ -6,9 +6,12 @@ STATUS: ready-for-agent
 DATE: 2026-11-26
 LANGUAGE: Python 3.12
 
-> Publication note: no issue tracker is configured for this project (no git repo, no gh CLI at
-> authoring time). This file is the spec of record; file it as a GitHub issue with the
-> `ready-for-agent` label once the repository exists.
+> Publication note: no issue tracker was configured at authoring time (no git repo, no gh CLI).
+> This file is the spec of record. Update (2026-11-27, ticket 16): the public repository now
+> exists — https://github.com/KalinTodorov/RAG-Intelligence-Platform — but the gh CLI is still
+> absent and no issue-filing token is configured, so filing this spec as a GitHub issue with the
+> `ready-for-agent` label remains pending; the committed markdown is the durable, reviewable
+> fallback (the 16-ticket board lives under `.scratch/rag-dd-platform/issues/`).
 
 > Amendment (2026-11-26, ticket 01, user-approved): MinIO withdrew its public Docker images
 > (Docker Hub repos deleted; quay.io pulls return 401). The object store is now SeaweedFS

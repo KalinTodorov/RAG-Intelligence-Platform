@@ -357,6 +357,17 @@ def latency_summary(values: list[float]) -> dict[str, Any]:
     }
 
 
+def _endpoint_budgets(
+    max_latency_ms: float, query_max_latency_ms: float | None
+) -> dict[str, float]:
+    return {
+        "healthz": max_latency_ms,
+        "list": max_latency_ms,
+        "jobs": max_latency_ms,
+        "query": query_max_latency_ms if query_max_latency_ms is not None else max_latency_ms,
+    }
+
+
 def probe_stats(
     records: list[dict[str, Any]],
     max_latency_ms: float,
@@ -370,21 +381,32 @@ def probe_stats(
     seconds, so the cheap-endpoint budget would classify every healthy query
     as blocked. Without an explicit query budget the common one applies.
     """
-    budgets = {
-        "healthz": max_latency_ms,
-        "list": max_latency_ms,
-        "jobs": max_latency_ms,
-        "query": query_max_latency_ms if query_max_latency_ms is not None else max_latency_ms,
-    }
     by_endpoint: dict[str, Any] = {}
     blocked_total = 0
-    for endpoint, budget in budgets.items():
+    for endpoint, budget in _endpoint_budgets(max_latency_ms, query_max_latency_ms).items():
         hits = [r for r in records if r["endpoint"] == endpoint]
         latencies = [r["ms"] for r in hits]
         blocked = sum(1 for r in hits if is_blocked(r, budget))
         blocked_total += blocked
         by_endpoint[endpoint] = {**latency_summary(latencies), "blocked": blocked}
     return {"by_endpoint": by_endpoint, "blocked_total": blocked_total}
+
+
+def blocked_records(
+    records: list[dict[str, Any]],
+    max_latency_ms: float,
+    *,
+    query_max_latency_ms: float | None = None,
+) -> list[dict[str, Any]]:
+    """The blocked probe records themselves, in original order.
+
+    The report keeps these so the evidence is self-contained: a tail event
+    can be examined (status, error, latency) without the raw probe log.
+    """
+    budgets = _endpoint_budgets(max_latency_ms, query_max_latency_ms)
+    return [
+        r for r in records if r["endpoint"] in budgets and is_blocked(r, budgets[r["endpoint"]])
+    ]
 
 
 def query_outcomes(records: list[dict[str, Any]]) -> dict[str, int]:

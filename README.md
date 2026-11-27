@@ -7,6 +7,7 @@ cost: local models via Ollama, self-hosted observability, committed fixture docu
 
 Spec of record: [`specs/rag-dd-platform-v1.md`](specs/rag-dd-platform-v1.md).
 Ticket board: [`.scratch/rag-dd-platform/issues/`](.scratch/rag-dd-platform/issues/).
+Acceptance evidence (AC-1…AC-9, NFRs): [ACCEPTANCE.md](ACCEPTANCE.md).
 
 **Status:** demo walkthrough (ticket 14). `POST /v1/documents` accepts multipart uploads
 (202 + document/job ids, no inline parsing), stores the raw file in the object store keyed by
@@ -36,6 +37,52 @@ comparable Langfuse dataset runs (see below). A one-command demo walkthrough
 (`scripts/demo.py`) prints the whole security story — cited answer, outsider abstention,
 cross-tenant emptiness, a live ACL grant flipping the answer — as a readable transcript with
 Langfuse trace links, and doubles as the CI end-to-end smoke test (see below).
+
+## Architecture
+
+One image, two entrypoints (api + worker); access control is enforced in the
+retrieval SQL itself, with Postgres RLS as a database-enforced tenant backstop.
+
+```text
+Swagger / scripts (demo, eval, bulk ingest)
+  │  Bearer JWT — RS256 verify only (the API never signs);
+  │  principals = user:<sub> + group:<g> from verified claims
+  ▼
+api (FastAPI, non-root)
+  ├─ POST /v1/documents   validate → SHA-256 → per-tenant dedup → S3 → 202 + job
+  ├─ POST /v1/query       embed question → dense + keyword retrieval → RRF fuse
+  │                       → [rerank slot: OFF] → numbered-chunk prompt → LLM
+  │                       → citation verifier → answer | abstention + trace_id
+  ├─ PATCH /v1/documents/{id}/acl   admin only; document + ALL chunks, one txn
+  └─ GET /healthz · /readyz (DB + Redis + S3) · /v1/jobs/{id}
+  │
+  ├── PostgreSQL 16 + pgvector   documents/chunks; the ACL predicate lives in
+  │     the WHERE clause of BOTH retrieval legs (filter before ranking);
+  │     FORCE ROW LEVEL SECURITY backstop — non-owner app role, transaction-local
+  │     tenant GUC, unset setting fails closed to zero rows
+  ├── Redis 7                  ARQ job queue (db 0); Langfuse reuses db 1
+  ├── SeaweedFS (S3)           raw files, keyed tenant/document (rag-documents
+  │     bucket); Langfuse media/events in a separate bucket
+  ▼
+worker (same image, ARQ entrypoint)
+  fetch → parse (pages/headings) → structure-first chunk → embed (bounded
+  concurrency) → atomic upsert on (document_id, ordinal), ACL copied onto
+  every chunk → ready; transient failures retry with exponential backoff
+  │
+  ▼
+Ollama (GPU)   nomic-embed-text (768 d) + qwen2.5:7b-instruct (8192 ctx)
+
+Langfuse v3 (web + worker + ClickHouse + dedicated Postgres)
+  ◀── background span export from api/worker — a slow or dead Langfuse
+      never blocks a request; LANGFUSE_ENABLED=false turns tracing off
+```
+
+Five independent access-control layers: (1) the ACL predicate inside both
+retrieval SQL legs, (2) forced RLS as the tenant backstop, (3) the ACL copied
+onto every chunk (no join needed; PATCH updates document + chunks atomically),
+(4) only authorized chunks enter the prompt, (5) the citation verifier rejects
+any chunk id outside the retrieved set. Logs and span payloads carry ids and
+counts only — never document text or prompts (AC-9, enforced by a test).
 
 ## Quickstart (reviewer path)
 
@@ -194,6 +241,25 @@ Measured on the dev laptop (RTX 4060 8 GB, 32 GB RAM, Docker/WSL2, real Ollama
   healthz p50/p95/max = 31/109/687 ms, list = 140/297/906 ms, jobs = 109/219/766 ms
   (probe timeout 10 s, blocked threshold 5 s).
 
+**Ticket-16 re-verification — through the query path.** Ticket 10's probe could
+only exercise list/jobs/healthz; the actual AC-1 guarantee is that *queries*
+keep working during bulk ingestion. The re-run adds a concurrent `POST /v1/query`
+probe (the approved Apple-segments dataset item) with its own latency budget,
+and records per-upload latencies (the NFR-5 upload baseline). Because upload
+dedup reuses ready documents without re-ingesting, the proof ran against a
+**disposable isolated stack** (`docker-compose.ac1.yml`: fresh volumes, api
+`:8001`, shared Ollama, no Langfuse) — the frozen corpus and every committed
+eval artifact stayed untouched. Result (2026-11-27, git `026196a`):
+**320/320 ready, 0 failed** in 2688 s; **12,566 cheap probes, 0 blocked**
+(healthz p95 47 ms, list 187 ms, jobs 125 ms); **278 query probes, 275 answered
+with citations, 0 abstentions** — query p50 8.6 s / **p95 11.4 s**, i.e. the
+query path held its idle-range latency (p95 12.48 s) throughout the ingestion.
+4 tail probes (1.4%, all in the cold-start first 4 minutes) exceeded the
+provisional 20 s per-request budget; the server-side analysis and the NFR-5
+targets derived from these measurements: [Latency targets](#latency-targets-nfr-5).
+Evidence: `eval/ac1-bulk-ingest-report.json`; method and reproduction commands:
+`eval/README.md` "AC-1 re-verification"; full criterion map: [ACCEPTANCE.md](ACCEPTANCE.md).
+
 ### Corpus freeze and eval dataset
 
 `scripts/freeze_corpus.py` pins the whole eval corpus — 320 EDGAR 10-Ks, 9 committed
@@ -248,8 +314,10 @@ run; CI uses a deterministic fake judge. Faithfulness is tracked, never gated. B
 agent-drafted, user-approved human labels** (human gate, approved 2026-11-27): on 31
 judge-decomposed claims the judge–human **claim agreement is 0.839**, exact item match
 0.80, mean |score difference| 0.142, bias +0.042 (mildly self-lenient). So run-level
-faithfulness (0.783 on the first judge-enabled 53-item run, 23 answered items judged) is a
-usable trend signal at roughly ±0.14 per-item resolution — not a precise per-item truth.
+faithfulness (0.783 on the
+[first judge-enabled 53-item run](http://localhost:3000/project/rag-dd-platform/datasets/rag-dd-eval/runs/eval-v1-527163b9-bd56144f-20261127T180006Z),
+23 answered items judged) is a usable trend signal at roughly ±0.14 per-item resolution —
+not a precise per-item truth.
 The calibration sample, review sheet, and agreement report are committed artifacts:
 `eval/calibration-v1.json`, `eval/calibration-v1-review.md`, `eval/calibration-report.json`;
 details and the approval record in `eval/README.md`.
@@ -262,6 +330,9 @@ at git `136f3f85` / config `ce9d4592` (the second with the recorder fix still un
 are 0.85 / 0.40 / 0.60; the leak gate stays hard at zero. The dominant quality gap is
 over-abstention on answerable items (~14 of 34), which the judge ticket addresses. Baseline
 table, approval record, and the Langfuse run-level-score visibility caveat: `eval/README.md`.
+Langfuse run links (self-hosted — stack up, demo login from [Tracing](#tracing-langfuse-v3)):
+[`…20261127T005429Z`](http://localhost:3000/project/rag-dd-platform/datasets/rag-dd-eval/runs/eval-v1-136f3f85-ce9d4592-20261127T005429Z)
+and [`…20261127T010536Z`](http://localhost:3000/project/rag-dd-platform/datasets/rag-dd-eval/runs/eval-v1-136f3f85-ce9d4592-20261127T010536Z).
 
 ### Reranker experiment (ticket 15)
 
@@ -307,7 +378,9 @@ cross-encoder is the tuning path if rerank is revisited. Security held throughou
 leaks in both runs, and the acl_negative items the ON run answered were grounded in
 authorized documents (abstention misses, not leaks — the reranker can only reorder what the
 ACL already admitted). Reports: `eval/runs/eval-v1-e870eec7-*.json`; run details, per-item
-flips, and the latency method in `eval/README.md`.
+flips, and the latency method in `eval/README.md`. Langfuse runs:
+[off](http://localhost:3000/project/rag-dd-platform/datasets/rag-dd-eval/runs/eval-v1-e870eec7-bd56144f-20261127T194500Z)
+/ [on](http://localhost:3000/project/rag-dd-platform/datasets/rag-dd-eval/runs/eval-v1-e870eec7-5f3f380e-20261127T200051Z).
 
 ### Tracing (Langfuse v3)
 
@@ -456,6 +529,73 @@ setting yields **zero rows, never an error** — the policy uses
 placeholder (`''`, not NULL) for custom GUCs after a transaction-local set reverts on a pooled
 connection. RLS is the tenant-level backstop; the per-document ACL predicate lives in the
 query's `WHERE` clause (see `app/acl.py`).
+
+## Trade-offs and deliberate scope cuts
+
+The governing rule (spec): this is a portfolio showcase — **demonstrability wins
+over ops completeness** when they conflict, and everything runs near-free.
+The load-bearing decisions, each with its reason and where the evidence lives:
+
+| Decision | Why | Evidence / detail |
+| -------- | --- | ----------------- |
+| ACL predicate **inside** the retrieval SQL, never post-filter only | A post-filter can leak through ranking, pagination, or a future code path that forgets it; filtering before ranking makes the unauthorized set structurally unreachable | `app/acl.py`; hypothesis properties at the pure seam + API-seam tests; [Database roles and RLS](#database-roles-and-rls) |
+| RLS as a **backstop**, not the primary filter | RLS is tenant-level; per-document ACLs are the finer grain. Two independent layers means an app query that forgets its filter still returns zero rows of other tenants | FORCE RLS + non-owner role + NULLIF-wrapped GUC (fail closed); direct-SQL seam tests |
+| **Abstain** instead of guessing; every quote verified verbatim | In due diligence a wrong or leaked answer is a fiduciary failure, not a UX inconvenience. The cost is over-abstention on answerable items — measured, tracked, and attacked with the judge, never hidden | `abstention_rate` tracked per run; verifier tests (fabricated ids, altered quotes); [eval runner](#eval-runner-leak-gated-comparable-runs) |
+| Hybrid retrieval (dense + keyword) fused with RRF | Financial documents are full of exact tokens — tickers, amounts, section numbers — that semantic-only retrieval loses | `app/retrieval.py`; fusion property tests |
+| Local 7B + strict verbatim quotes, judge **calibrated, never gated** | Near-zero cost and offline reproducibility; a 7B judging its own output is noisy and self-lenient, so the judge–human agreement (0.839 claim-level) bounds how much faithfulness scores can be trusted | [Judge calibration](#eval-runner-leak-gated-comparable-runs), `eval/calibration-report.json` |
+| Reranker implemented but kept **OFF** | Measured: the primary metric (hit rate@8) dropped 0.941 → 0.853 while citation accuracy rose — the cross-encoder loses gold documents at the top-k cut (likely 512 pair-token truncation). A defended negative result, not a missing feature | [Reranker experiment](#reranker-experiment-ticket-15), two comparable Langfuse runs |
+| Word/punctuation token approximation, not BPE | tiktoken downloads encoding files at runtime — breaks the offline, deterministic test seam | [Parsing and chunking](#parsing-and-chunking) |
+| PDF headings by font heuristic; HTML residual-text capture | No stored heading semantics in PDF; EDGAR HTML routinely carries bare `div`/`font` text that must not be silently dropped | [Parsing and chunking](#parsing-and-chunking) |
+| SeaweedFS instead of MinIO | MinIO withdrew its public Docker images in 2026 (Hub deleted, quay 401); the S3 contract (aioboto3) is unchanged | [Quickstart](#quickstart-reviewer-path), spec amendment 1 |
+| Langfuse v3 pinned; Redis/S3 reused under separate namespaces, dedicated ClickHouse + Postgres | Self-hosted observability at ~2.4 GiB idle; Langfuse state never touches the app database; v3 is the spec decision (comparable dataset runs) | [Tracing](#tracing-langfuse-v3) |
+| Deterministic fake providers for tests + CI | The whole suite and both e2e smokes run free, fast, offline, GPU-less; real-model eval is a local scripted step with committed reports | [Development](#development), CI workflow |
+| RS256 verify-only + mint-token CLI, no IdP container | The API never holds signing power; a real IdP's public key swaps in with zero code changes | [Identity setup](#identity-setup-demo-tokens) |
+| Latency targets set **after** measurement | NFR-5: targets are empirical, never assumed | [Latency targets](#latency-targets-nfr-5) |
+
+**Deliberate v1 scope cuts** (no FR/AC behind them; cutting them is a decision,
+not an omission):
+
+- **Query rewrite** — the keyword leg already covers the exact tokens financial
+  questions hinge on; a rewrite step would add a second LLM call (latency, cost,
+  a new failure mode) without an acceptance criterion to justify it.
+- **Rate limiting** — Redis is queue-only in v1; the deployment is a single-tenant
+  demo on a laptop, and throttling has no FR/AC. The upload path still bounds
+  size (413) and type (415), and ingestion concurrency is semaphore-bounded so
+  bulk load cannot overwhelm the model server.
+- **Frontend** — the demo surface is Swagger plus a scripted transcript
+  (`scripts/demo.py`); a UI would add build surface without demonstrating
+  anything the transcript doesn't already show.
+- **Billing, OCR for scanned images, model fine-tuning, an identity provider** —
+  out of scope per spec; JWT verification only.
+- **Hot-swapping the embedding dimension** — fixed per deployment (768);
+  changing it means re-embedding + migration, not a config flip.
+- **Production ops hardening beyond what is demonstrable** — migration runbooks,
+  quota systems, multi-region: the governing trade-off rule spends the budget
+  on demonstrable guarantees instead.
+
+## Latency targets (NFR-5)
+
+Targets are defined **from measured baselines, never assumed** (spec NFR-5).
+Measured on the dev laptop (RTX 4060 8 GB, 32 GB RAM, Docker/WSL2, real Ollama
+`qwen2.5:7b-instruct` + `nomic-embed-text`, 8192 serving context):
+
+| Path | Measured baseline | Target (p95) | Margin |
+| ---- | ----------------- | ------------ | ------ |
+| Query, idle | **12.48 s** (ticket-15 reranker-off run, 53 items, from the runs' Langfuse traces) | **≤ 15 s** | ~1.2× the worse baseline |
+| Query, during 320-doc bulk ingestion | **11.41 s** (ticket-16 AC-1 re-run, 278 query probes) | **≤ 15 s** | same target holds under load |
+| Upload (`POST /v1/documents`, 202) | **2.45 s** (ticket-16 AC-1 re-run, 320 uploads at concurrency 8) | **≤ 3 s** | ~1.2× |
+
+These are **p95 targets, not per-request ceilings**. The measured tail is
+documented, not hidden: during the AC-1 re-run's first ~4 minutes (Ollama cold
+start + peak embedding contention) 4 of 278 query probes (1.4%) exceeded the
+probe's stricter 20 s per-request budget — two queries the server completed at
+39–40 s (above the probe's then-30 s transport ceiling), one completed at
+23.7 s, and one returned the designed 503 provider-error surface. After
+warm-up the maximum query was 13.2 s (262 probes). The bulk probe's per-request
+budgets (5 s cheap endpoints, 20 s query) remain the classification instrument
+for re-runs; the p95 targets above are the acceptance numbers. Evidence:
+`eval/ac1-bulk-ingest-report.json` (includes the server-side tail analysis
+with request ids), [ACCEPTANCE.md](ACCEPTANCE.md).
 
 ## Development
 
