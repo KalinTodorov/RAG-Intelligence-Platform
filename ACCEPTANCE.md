@@ -1,11 +1,13 @@
 # Acceptance report — ticket 16 (definition of done, re-verified)
 
 Spec of record: [`specs/rag-dd-platform-v1.md`](specs/rag-dd-platform-v1.md) (v1.3).
-Every acceptance criterion below was re-verified for ticket 16 with recorded
-evidence — not carried over on trust from earlier tickets. Test evidence is
-reproducible with `uv run pytest` (the CI commands); live evidence was captured
-on the dev laptop (RTX 4060 8 GB, 32 GB RAM, Docker/WSL2, real Ollama providers)
-against the compose stack.
+Each acceptance criterion below is re-verified for ticket 16 with recorded
+evidence — not carried over on trust from earlier tickets. Sections marked
+PENDING are the remaining live re-verifications, completed in the final
+evidence commit of the ticket. Test evidence is reproducible with
+`uv run pytest` (the CI commands); live evidence was captured on the dev
+laptop (RTX 4060 8 GB, 32 GB RAM, Docker/WSL2, real Ollama providers) against
+the compose stack.
 
 Verification date: 2026-11-27. Implementation commit: `026196a` (ticket 16
 part 1); evidence commit: PENDING.
@@ -33,10 +35,16 @@ tasks ran concurrently with the whole ingestion:
   item as member-a), one in flight at a time, judged against a 20 s budget
   (~1.6× the measured idle query p95 of 12.48 s).
 
-**Result (2026-11-27, git `026196a`): the guarantee holds at p95; a
-cold-start tail is documented, not hidden.** The script exited non-zero
-because its strict per-request budget flagged 4 tail probes (below) — the
-NFR-5 acceptance numbers are p95-based, and both p95 targets hold.
+**Result (2026-11-27, git `026196a`): re-verified, with a documented
+per-request deviation on the query surface.** The spec's AC-1 wording is
+"without blocking API requests". The original probe surface
+(healthz/list/jobs) never blocked: 12,566 probes, 0 blocked. The extended
+query surface held its idle-range p95 throughout, but 4 of 278 probes (1.4%)
+deviated per-request during cold start — including one genuine 503 — and the
+script exited non-zero on its strict per-request budget. This report does
+**not** claim an unqualified "0 blocked" for the query path: the deviation is
+recorded below with server-side request ids and true durations. (NFR-5's p95
+latency targets are a separate criterion; both hold — see NFR-5.)
 
 - **320/320 documents ready, 0 failed** (311 genuinely ingested + 9 dedup
   reuses); wall clock 2688 s (~45 min), upload phase 56 s.
@@ -91,10 +99,21 @@ Re-verified by the full suite (seam 4 + seam 1):
 
 ### AC-4 — ACL change effective on the very next query
 
-PENDING — live demo re-run (`scripts/demo.py`): grant flips the outsider's
-abstention to a verbatim memo citation, revoke restores the abstention;
-transcript excerpt in README. Suite: `tests/test_acl_patch_api.py` (admin-only,
-atomic document+chunks update, next-query effect, member 403).
+**Re-verified live (2026-11-27, after the AC-7 restart): `scripts/demo.py`
+PASS.** The full narrative ran against the real Ollama stack: member-a cited
+answer; outsider abstention on the ACL-negative Falcon question; tenant B
+empty; admin-a grant of `group:research` → the same outsider's very next
+query cites the memo verbatim ("42.50 USD per share"); revoke back to
+`group:deal-confidential` → abstention again; freeze restored (the demo
+asserts it). Fresh trace ids from this re-run:
+
+- grant-flip query (AC-4): `9524f92377e846e888331665cebf1a5a`
+- post-revoke abstention: `b0faef0e55124783b775895722cd4176`
+  (both under `http://localhost:3000/project/rag-dd-platform/traces/`)
+
+Suite: `tests/test_acl_patch_api.py` (admin-only, atomic document+chunks
+update, next-query effect, member 403). Transcript excerpt: README "Demo
+walkthrough".
 
 ### AC-5 — verifier rejects fabricated ids and altered quotes
 
@@ -121,10 +140,19 @@ by `tests/test_evalrun.py` (config hash fields, fingerprint stability).
 
 ### AC-7 — full compose stack (incl. Langfuse) with one command; readyz healthy
 
-PENDING — `docker compose down` + `docker compose up --build -d` on the main
-stack (all 13 services incl. the Langfuse v3 quartet), then `GET /readyz` →
-200 with database/redis/object_store ok. Suite:
-`tests/test_readiness_integration.py` (real dependencies via testcontainers).
+**Re-verified live (2026-11-27):** `docker compose down` followed by
+`docker compose up --build -d` recreated the whole main stack from the
+committed code — all 10 long-running services came up healthy (api, worker,
+postgres, redis, seaweedfs, ollama, langfuse-web, langfuse-worker,
+langfuse-clickhouse, langfuse-postgres) and the one-shots (migrate,
+ollama-init, langfuse-s3-init) exited successfully; models and Langfuse state
+persisted in their volumes (no re-download). Then:
+
+- `GET /readyz` → 200 `{"status":"ok","checks":{"database":"ok","redis":"ok","object_store":"ok"}}`
+- `GET /healthz` → 200 `{"status":"ok"}`
+
+Suite: `tests/test_readiness_integration.py` (real dependencies via
+testcontainers).
 
 ### AC-8 — coverage gate (85%, configurable), CI green
 
@@ -146,8 +174,14 @@ Re-verified by the full suite:
   — span payloads ids/counts/model names only.
 - `tests/test_request_logging.py` — request lines JSON with request_id, failed
   requests included; `tests/test_documents_api.py::test_request_logs_carry_tenant_id_only_when_authenticated`.
-- Live: PENDING (verify_tracing.py — response trace ids resolve to real traces
-  with all FR-17 spans).
+- **Live (2026-11-27): `scripts/verify_tracing.py` OK** — a fresh proof memo
+  ingested through the real worker and a query asked; both returned trace ids
+  resolve to real Langfuse traces with all required spans: query (FR-17)
+  `auth, retrieve_dense, retrieve_keyword, fuse, generate, verify` on trace
+  `7b28d3d6408d459ebc8233c192820cce`; ingest (FR-18) `parse, chunk, embed,
+  upsert` on trace `49295dcfbba5492e92ad0396255030c9`. The proof memo was
+  removed afterwards (`.scratch/cleanup_proof_docs.py --apply`) and the live
+  corpus re-checked: exactly the frozen 323 documents, 0 outside the freeze.
 
 ## Non-functional requirements
 
@@ -203,7 +237,9 @@ probes over the 20 s per-request budget, server max 40.2 s, post-warmup max
 - [x] Coverage gate at 85% (configurable); full suite green locally (AC-8);
       remote CI: PENDING
 - [x] AC-1 re-verified: query-path probe during 300+ document ingestion
-      (p95 guarantee holds; cold-start tail documented)
+      (cheap surface 0 blocked; query surface met at p95; 4 cold-start
+      per-request deviations documented, incl. one 503 — not an unqualified
+      "0 blocked" claim)
 - [ ] AC-2…AC-7, AC-9 re-verified with recorded evidence
 - [x] Query p95 / upload p95 targets defined from measured baseline (NFR-5)
 - [ ] README: architecture diagram, trade-offs, scope cuts, demo transcript,

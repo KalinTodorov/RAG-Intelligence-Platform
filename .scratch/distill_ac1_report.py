@@ -2,9 +2,11 @@
 
 The raw report (data/edgar/ac1-bulk-ingest-report.json, git-ignored with the
 corpus) carries every per-probe record (~1 MB). The committed evidence keeps
-ids + stats only (AC-9): status counts, probe percentiles per endpoint
-(including the query path), query outcomes, upload-latency baseline, and the
-per-document accession -> document_id + sha256 + status join.
+ids + stats (AC-9: no document text or prompts — the one question string is
+the approved public dataset item ans-aapl-fy24-segments): status counts,
+probe percentiles per endpoint (including the query path), query outcomes,
+upload-latency baseline, and the per-document accession -> document_id +
+sha256 + status join.
 
 Usage:
     uv run python .scratch/distill_ac1_report.py
@@ -37,6 +39,14 @@ def main() -> None:
         "started_at": report["started_at"],
         "documents_total": report["documents_total"],
         "status_counts": report["status_counts"],
+        "ingestion_note": (
+            "320 uploads = 311 genuinely new ingest jobs + 9 dedup reuses of the "
+            "byte-identical committed filing fixtures (the corpus manifest's "
+            "fixture_path entries with EDGAR twins: AAPL/AMD/IBM x 3 fiscal years). "
+            "The 2026-11-27 run predates upload_status persistence; the reuse set is "
+            "exactly those 9 manifest accessions. Later runs record upload_status "
+            "per document ('ready' at upload = dedup reuse)."
+        ),
         "wall_clock_s": report["wall_clock_s"],
         "upload_phase_s": report["upload_phase_s"],
         "upload": report["upload"],
@@ -63,6 +73,9 @@ def main() -> None:
                 "sha256": d["sha256"],
                 "document_id": d.get("document_id"),
                 "status": d["status"],
+                # Present in runs after the ticket-16 review fix: "ready" at
+                # upload = dedup reuse (no new ingestion work).
+                **({"upload_status": d["upload_status"]} if "upload_status" in d else {}),
             }
             for d in report["documents"]
         ],

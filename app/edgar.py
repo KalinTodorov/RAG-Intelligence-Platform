@@ -404,9 +404,9 @@ def blocked_records(
     can be examined (status, error, latency) without the raw probe log.
     """
     budgets = _endpoint_budgets(max_latency_ms, query_max_latency_ms)
-    return [
-        r for r in records if r["endpoint"] in budgets and is_blocked(r, budgets[r["endpoint"]])
-    ]
+    # An unrecognized endpoint falls back to the common budget — never silently
+    # dropped from the evidence.
+    return [r for r in records if is_blocked(r, budgets.get(r["endpoint"], max_latency_ms))]
 
 
 def query_outcomes(records: list[dict[str, Any]]) -> dict[str, int]:

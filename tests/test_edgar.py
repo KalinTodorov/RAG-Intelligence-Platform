@@ -334,9 +334,12 @@ def test_query_outcomes_counts_answered_abstained_failed() -> None:
         {"endpoint": "query", "error": None, "status": 200, "abstained": True},
         {"endpoint": "query", "error": "ReadTimeout", "status": None, "abstained": None},
         {"endpoint": "query", "error": None, "status": 503, "abstained": None},
+        # A 200 whose body carried no readable abstained flag is failed, not
+        # answered — the documented classification the probe must implement.
+        {"endpoint": "query", "error": None, "status": 200, "abstained": None},
         {"endpoint": "healthz", "error": None, "status": 200},
     ]
-    assert query_outcomes(records) == {"answered": 2, "abstained": 1, "failed": 2}
+    assert query_outcomes(records) == {"answered": 2, "abstained": 1, "failed": 3}
     assert query_outcomes([]) == {"answered": 0, "abstained": 0, "failed": 0}
 
 
@@ -354,3 +357,7 @@ def test_blocked_records_keeps_the_tail_events_with_their_budgets() -> None:
     assert kept == [records[1], records[3], records[4]]
     assert blocked_records(records, 5000.0) == [records[1], records[2], records[3], records[4]]
     assert blocked_records([], 5000.0) == []
+    # An unrecognized endpoint is judged against the common budget, never
+    # silently dropped from the evidence.
+    unknown = [{"endpoint": "future", "error": None, "status": 200, "ms": 6000.0}]
+    assert blocked_records(unknown, 5000.0) == unknown

@@ -475,7 +475,9 @@ docker compose -p rag-ac1 -f docker-compose.yml -f docker-compose.ac1.yml down -
 **Result (2026-11-27, git `026196a`, real Ollama on the dev laptop):**
 
 - **320/320 documents `ready`, 0 failed** (311 genuinely ingested + 9 dedup
-  reuses of the byte-identical fixtures); wall clock 2688 s, upload phase 56 s.
+  reuses of the byte-identical fixtures — exactly the corpus manifest's 9
+  fixture/EDGAR twin accessions, AAPL/AMD/IBM × 3 years; see the report's
+  `ingestion_note`); wall clock 2688 s, upload phase 56 s.
 - Cheap probes: **12,566 hits, 0 blocked** — healthz p50/p95/max = 15/47/656 ms
   (n=4189), list = 62/187/656 ms (n=4189), jobs = 32/125/688 ms (n=4188).
 - Query probes: **n=278, 275 answered with citations, 0 abstentions, 3 failed**
@@ -487,7 +489,8 @@ docker compose -p rag-ac1 -f docker-compose.yml -f docker-compose.ac1.yml down -
   exceeded the probe's then-30 s transport ceiling (client ReadTimeout), one
   completed at 23.7 s (over the provisional 20 s budget), one returned the
   designed 503 provider-error surface at 19.7 s. Server-side p50/p95/max =
-  8.58/11.58/40.16 s over 279 requests; after warm-up the max was 13.2 s
+  8.58/11.58/40.16 s over 279 requests (the 278 run probes + 1 manual
+  pre-check query issued before the run); after warm-up the max was 13.2 s
   (262 queries). The query path was never structurally starved.
 - Instrument fixes landed from this run's findings: the probe transport
   ceiling is now budget + 30 s (measure the true tail instead of cutting it
@@ -496,10 +499,12 @@ docker compose -p rag-ac1 -f docker-compose.yml -f docker-compose.ac1.yml down -
   report's `server_side_tail_analysis` (captured from the api logs with
   request ids before teardown).
 
-Committed evidence: `eval/ac1-bulk-ingest-report.json` (ids + stats only,
-AC-9; raw per-probe records stay git-ignored with the corpus). The NFR-5
-latency targets derived from these measurements (query p95 ≤ 15 s, upload
-p95 ≤ 3 s): README "Latency targets (NFR-5)".
+Committed evidence: `eval/ac1-bulk-ingest-report.json` — ids + stats (AC-9:
+no document text or prompts; the one question string it carries is the
+approved public dataset item `ans-aapl-fy24-segments`, already committed
+verbatim in `dataset-v1.json`). Raw per-probe records stay git-ignored with
+the corpus. The NFR-5 latency targets derived from these measurements
+(query p95 ≤ 15 s, upload p95 ≤ 3 s): README "Latency targets (NFR-5)".
 
 ## Approval (human gate)
 

@@ -91,6 +91,24 @@ def mint_token(persona_key: str) -> str:
     )
 
 
+def _probe_record(
+    endpoint: str, started: float, status: int | None, error: str | None
+) -> dict[str, Any]:
+    """The shared probe record shape (both probe classes)."""
+    return {
+        "endpoint": endpoint,
+        "ms": round((time.monotonic() - started) * 1000, 1),
+        "status": status,
+        "error": error,
+    }
+
+
+async def _wait_or_stop(stop: asyncio.Event, interval: float) -> None:
+    """Idle between probe rounds; a stop() cuts the wait short."""
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(stop.wait(), timeout=interval)
+
+
 class Probe:
     """Exercises list/jobs/healthz DURING ingestion and records latencies."""
 
@@ -115,14 +133,7 @@ class Probe:
             status = response.status_code
         except httpx.HTTPError as exc:
             error = type(exc).__name__
-        self.records.append(
-            {
-                "endpoint": endpoint,
-                "ms": round((time.monotonic() - started) * 1000, 1),
-                "status": status,
-                "error": error,
-            }
-        )
+        self.records.append(_probe_record(endpoint, started, status, error))
 
     async def run(self) -> None:
         while not self._stop.is_set():
@@ -132,8 +143,7 @@ class Probe:
                 job_id = self._job_ids[self._cursor % len(self._job_ids)]
                 self._cursor += 1
                 await self._hit("jobs", f"/v1/jobs/{job_id}", self._headers)
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._stop.wait(), timeout=self._interval)
+            await _wait_or_stop(self._stop, self._interval)
 
     def stop(self) -> None:
         self._stop.set()
@@ -186,22 +196,21 @@ class QueryProbe:
                 status = response.status_code
                 if status == 200:
                     body = response.json()
-                    abstained = body["abstained"]
-                    citations = len(body["citations"])
+                    # .get, not []: a 200 without a readable abstained flag is
+                    # recorded as failed by query_outcomes, never a KeyError
+                    # that would kill the probe task mid-run.
+                    abstained = body.get("abstained")
+                    citations = len(body.get("citations") or [])
             except httpx.HTTPError as exc:
                 error = type(exc).__name__
             self.records.append(
                 {
-                    "endpoint": "query",
-                    "ms": round((time.monotonic() - started) * 1000, 1),
-                    "status": status,
-                    "error": error,
+                    **_probe_record("query", started, status, error),
                     "abstained": abstained,
                     "citations": citations,
                 }
             )
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._stop.wait(), timeout=self._interval)
+            await _wait_or_stop(self._stop, self._interval)
 
     def stop(self) -> None:
         self._stop.set()
@@ -261,6 +270,10 @@ async def main() -> None:
                             document_id=body["document_id"],
                             job_id=body["job_id"],
                             status=body["status"],
+                            # The status AT UPLOAD: "ready" means dedup reused an
+                            # already-ingested document (no new ingestion work);
+                            # "pending" means a genuinely new ingest job.
+                            upload_status=body["status"],
                         )
                         probe.add_job(body["job_id"])
                     else:

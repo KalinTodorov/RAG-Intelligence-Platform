@@ -19,15 +19,15 @@
 #
 #   docker compose -p rag-ac1 -f docker-compose.yml -f docker-compose.ac1.yml down -v
 
+x-ac1-env: &ac1-env
+  OLLAMA_BASE_URL: http://host.docker.internal:11434
+  LANGFUSE_ENABLED: "false"
+
 services:
   api:
-    environment:
-      OLLAMA_BASE_URL: http://host.docker.internal:11434
-      LANGFUSE_ENABLED: "false"
+    environment: *ac1-env
   worker:
-    environment:
-      OLLAMA_BASE_URL: http://host.docker.internal:11434
-      LANGFUSE_ENABLED: "false"
+    environment: *ac1-env
     # The base file waits for ollama-init; this stack has no Ollama of its
     # own (it uses the main stack's), so depend only on queue + migrations.
     depends_on: !override

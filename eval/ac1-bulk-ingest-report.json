@@ -1,6 +1,6 @@
 {
   "evidence": "AC-1 re-verification through the query path (ticket 16)",
-  "git_sha": "026196a205bb2330c193743c34f424cf42e2aec8",
+  "git_sha": "c48b8bc6e9acf88d6abc2cf2367ddbb1108bea80",
   "stack": "disposable isolated compose project rag-ac1 (docker-compose.ac1.yml): fresh volumes, api :8001, shared main-stack Ollama, Langfuse off; frozen main-stack corpus untouched",
   "api": "http://localhost:8001",
   "persona": "member-a",
@@ -9,6 +9,7 @@
   "status_counts": {
     "ready": 320
   },
+  "ingestion_note": "320 uploads = 311 genuinely new ingest jobs + 9 dedup reuses of the byte-identical committed filing fixtures (the corpus manifest's fixture_path entries with EDGAR twins: AAPL/AMD/IBM x 3 fiscal years). The 2026-11-27 run predates upload_status persistence; the reuse set is exactly those 9 manifest accessions. Later runs record upload_status per document ('ready' at upload = dedup reuse).",
   "wall_clock_s": 2688.1,
   "upload_phase_s": 55.5,
   "upload": {
@@ -96,7 +97,7 @@
     ],
     "post_warmup_max_ms": 13205.78,
     "post_warmup_count": 262,
-    "note": "All tail events fall in the first ~4 minutes (cold start + peak embed contention). The two 39-40 s requests COMPLETED server-side (200) but exceeded the probe's 30 s client transport ceiling; the 23.7 s request completed over the provisional 20 s budget; the 503 is the designed provider-error surface. post_warmup = requests after the last tail event."
+    "note": "All tail events fall in the first ~4 minutes (cold start + peak embed contention). The two 39-40 s requests COMPLETED server-side (200) but exceeded the probe's 30 s client transport ceiling; the 23.7 s request completed over the provisional 20 s budget; the 503 is the designed provider-error surface. post_warmup = requests after the last tail event. server_query_requests=279 = the 278 run probes + 1 manual pre-check query issued before the run started."
   },
   "evidence_note": "The 2026-11-27 run predates blocked-record persistence in the raw report; server_side_tail_analysis (captured from the api logs before teardown) records the four blocked query events with request ids and true server durations. Later runs persist blocked_records directly.",
   "max_probe_latency_ms": 5000.0,
