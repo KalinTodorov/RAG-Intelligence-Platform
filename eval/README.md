@@ -363,6 +363,75 @@ exactly one score per metric per official run (verified: 5 per run, values
 unchanged). The backfill script was removed; `.scratch/check_run_recording.py`
 remains as the read-only recording check.
 
+### Reranker experiment (ticket 15, 2026-11-27)
+
+The iterate loop demonstrated: an in-process ONNX cross-encoder
+(`ms-marco-MiniLM-L-6-v2`, dynamically quantized, CPU; `app/rerank.py`) behind the
+`Reranker` interface, gated by `RERANK_ENABLED` (default off), compared over the full
+frozen corpus. Both runs: real providers (`qwen2.5:7b-instruct` generation AND judge,
+`nomic-embed-text`), `top_k=8`, 8192 serving context, dataset v1, git `e870eec7`,
+identical dataset + manifest SHA-256; config hashes differ ONLY in `rerank_enabled`
+(off `bd56144f` — the ticket-13 fingerprint — on `5f3f380e`). The ON run records
+`git_dirty: true`: the only uncommitted changes were a fix to the
+`.scratch/rerank_latency.py` proof script (the observations-API filter parameter)
+and the new OFF run report — no serving code — preserved for provenance (same
+convention as the ticket-12 baseline's second run).
+
+Model identity and the fingerprint: the config hash carries the reranker FLAG only
+(the ticket's comparability requirement, and the ticket-12/13 field list). The served
+model's BYTES are pinned independently: `scripts/download_reranker.py` SHA-256-pins
+both artifacts, so a different model means a changed pin — a committed code change,
+hence a new git SHA. `RERANK_MODEL_DIR` is a path, not a model identity; pointing it
+at unpinned bytes is a deployment deviation outside the eval contract.
+
+| Run (UTC) | hit_rate@8 | citation_accuracy | abstention_correctness | abstention_rate | faithfulness (judged) |
+| --------- | ---------- | ----------------- | ---------------------- | --------------- | --------------------- |
+| off `…20261127T194500Z` | 0.941 | 0.500 | 0.679 | 0.566 | 0.783 (23) |
+| on  `…20261127T200051Z` | 0.853 | 0.611 | 0.642 | 0.604 | 0.909 (21) |
+
+Full names: `eval-v1-e870eec7-bd56144f-20261127T194500Z` (PASS, 782.88 s) and
+`eval-v1-e870eec7-5f3f380e-20261127T200051Z` (PASS, 929.0 s); reports in `eval/runs/`.
+Both carry `acl_leak_rate = 0.0`, all 53 items with per-item scores on the app's own
+query traces, and exactly one run-level score per metric verified in ClickHouse. All
+approved regression floors hold in both runs — the ON run's hit rate (0.853) sits just
+0.003 above the 0.85 floor.
+
+**Per-item movement (off → on):** hit lost on 4 answerable items
+(`ans-aapl-fy24-buyback`, `ans-aapl-fy25-buyback`, `ans-ibm-fy25-consulting`,
+`ans-nflx-fy24-employees`), gained on 1 (`ans-amd-fy23-customer-concentration`) —
+net −3 of 34, exactly the 0.941 → 0.853 drop. Six items flipped abstain → answer
+(including `acl-retention-cliff`) and eight answer → abstain; the answer-set churn also
+moves the citation/faithfulness denominators, so those deltas are trends, not paired
+comparisons. The acl_negative items answered under ON were grounded in authorized
+documents (faithfulness judged against the caller's own retrieved context): abstention
+misses, not leaks — the reranker only reorders what the in-SQL ACL already admitted,
+and the permutation invariant is proven at the pure-function and API seams.
+
+**Latency (the reranker's cost):** `.scratch/rerank_latency.py` reads every item's
+query trace from the Langfuse REST API (ids + durations only). End-to-end query p50
+7.59 s → 10.52 s, **p95 12.48 s → 17.67 s (+5.19 s, +42%)**; the rerank span itself is
+p50 1.99 s / p95 3.29 s / max 3.84 s over ~40 candidates of 600-token chunks on CPU
+(the remainder of the p95 shift is generation variance on the changed top-k set).
+
+**Decision: keep the reranker OFF (default unchanged).** The primary metric regressed
+8.8 points while citation accuracy gained 11.1 — the cross-encoder ranks evidence
+better once the gold document is in the candidate cut, but pushes gold documents out of
+the top-8 too often. Likely cause: 512 pair-token truncation hides the tail of 600-token
+chunks from the scorer. Tuning path if revisited: windowed max-pool scoring (score each
+512-token window, take the max) or a finance-domain/larger cross-encoder — each a new
+config fingerprint and a fresh off/on comparison, not a silent swap.
+
+Reproduce:
+
+```bash
+uv run python scripts/download_reranker.py        # pinned model into models/reranker/
+# off run: RERANK_ENABLED unset/false (default)
+uv run python scripts/run_eval.py
+# on run: export RERANK_ENABLED=true (host .env + compose api), docker compose up -d api
+uv run python scripts/run_eval.py
+uv run python .scratch/rerank_latency.py eval/runs/<off>.json eval/runs/<on>.json
+```
+
 ## Approval (human gate)
 
 **Status: APPROVED — 2026-11-27, by the user (project owner).**

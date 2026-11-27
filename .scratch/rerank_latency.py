@@ -48,14 +48,16 @@ for path in sys.argv[1:]:
         query_latencies.append(float(trace["latency"]))
         observations = httpx.get(
             f"{HOST}/api/public/observations",
-            params={"trace_id": item["trace_id"], "limit": 100},
+            params={"traceId": item["trace_id"], "limit": 100},
             auth=KEYS,
             timeout=30,
         ).json()["data"]
         rerank_latencies.extend(
             float(o["latency"])
             for o in observations
-            if o["name"] == "rerank" and o.get("latency") is not None
+            if o["traceId"] == item["trace_id"]
+            and o["name"] == "rerank"
+            and o.get("latency") is not None
         )
     stats("query end-to-end", query_latencies)
     stats("rerank span", rerank_latencies)

@@ -263,6 +263,52 @@ are 0.85 / 0.40 / 0.60; the leak gate stays hard at zero. The dominant quality g
 over-abstention on answerable items (~14 of 34), which the judge ticket addresses. Baseline
 table, approval record, and the Langfuse run-level-score visibility caveat: `eval/README.md`.
 
+### Reranker experiment (ticket 15)
+
+The optional rerank slot (FR-12) is implemented: a small in-process ONNX cross-encoder
+(`ms-marco-MiniLM-L-6-v2`, dynamically quantized, ~23 MB, CPU) behind the same `Reranker`
+interface, **off by default** (`RERANK_ENABLED`). `uv run python scripts/download_reranker.py`
+fetches the model + tokenizer SHA-256-pinned into `models/reranker/` (git-ignored; compose
+mounts it read-only at `/app/models`). The slot reorders the already-authorized candidate set
+between RRF fusion and the `top_k` cut — a stable descending sort that is structurally a
+permutation: ranking can move, membership never does (hypothesis properties at the
+pure-function seam, plus an API-seam test asserting the retrieved document set is identical
+with the slot on/off and that an outsider still gets zero sources under a reversing
+reranker). Model failure is a 503, not an abstention; fake provider mode swaps in a
+deterministic keyword-overlap `FakeReranker`, so CI never needs model files.
+
+**The experiment (2026-11-27, real models, 53 items, `top_k=8`, frozen 323-doc corpus):**
+two comparable Langfuse runs at git `e870eec7`, identical dataset + manifest hashes, config
+hashes differing only in `rerank_enabled` (`bd56144f` off / `5f3f380e` on). The ON run
+records `git_dirty: true` — the only uncommitted changes were a fix to the latency
+proof script and the new OFF report, no serving code — preserved for provenance like
+the ticket-12 baseline.
+
+| Metric                          | rerank off        | rerank on         | Δ          |
+| ------------------------------- | ----------------- | ----------------- | ---------- |
+| `retrieval_hit_rate@8` (primary)| **0.941**         | **0.853**         | **−0.088** |
+| `citation_accuracy`             | 0.500             | 0.611             | +0.111     |
+| `abstention_correctness`        | 0.679             | 0.642             | −0.038     |
+| `acl_leak_rate` (hard gate)     | 0.0               | 0.0               | 0          |
+| `abstention_rate` (tracked)     | 0.566             | 0.604             | +0.038     |
+| `faithfulness` (tracked)        | 0.783 (23 judged) | 0.909 (21 judged) | +0.126     |
+| query p50 / p95                 | 7.59 s / 12.48 s  | 10.52 s / 17.67 s | +5.19 s p95|
+
+**Decision: keep it OFF.** Hit rate is the reranker's primary metric, and it dropped 8.8
+points — 4 gold documents fell out of the top-8 (1 recovered), landing 0.3 points above the
+approved 0.85 regression floor. The cross-encoder orders evidence better *when the gold
+document survives the cut* (citation accuracy +11.1 points; faithfulness up, but on a
+changed answer set — 23 vs 21 judged items, so a trend, not a paired comparison), and that
+does not compensate for losing the document itself. The CPU span adds ~2 s median / 3.3 s
+p95 per query (rerank span p50 1.99 s, p95 3.29 s over ~40 candidates). The likely culprit
+is truncation: MiniLM caps at 512 pair tokens while chunks are 600 tokens, so evidence in a
+chunk's tail is invisible to the scorer — windowed max-pool scoring or a finance-domain
+cross-encoder is the tuning path if rerank is revisited. Security held throughout: zero
+leaks in both runs, and the acl_negative items the ON run answered were grounded in
+authorized documents (abstention misses, not leaks — the reranker can only reorder what the
+ACL already admitted). Reports: `eval/runs/eval-v1-e870eec7-*.json`; run details, per-item
+flips, and the latency method in `eval/README.md`.
+
 ### Tracing (Langfuse v3)
 
 Every query runs inside **one Langfuse trace** with spans `auth`, `embed_query`,
@@ -461,8 +507,8 @@ as its tests land.
 | 12     | eval runner + leak gate            | 84%  |
 | 13     | judge calibration                  | 84%  |
 | 14     | demo walkthrough                   | 85%  |
-| 15     | reranker experiment (current)      | 85%  |
-| 16     | acceptance polish                  | 85%  |
+| 15     | reranker experiment                | 85%  |
+| 16     | acceptance polish (current)        | 85%  |
 
 ## License
 

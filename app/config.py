@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     provider_mode: Literal["ollama", "fake"] = "ollama"
     # Rerank slot: off by default (spec). When enabled, an in-process ONNX
     # cross-encoder (scripts/download_reranker.py fetches the pinned model).
+    # The dir is a path, not a model identity: the artifacts are SHA-256 pinned
+    # in the download script, so a model change is a code change (new git SHA)
+    # and the eval config hash needs only the flag (eval/README.md).
     rerank_enabled: bool = False
     rerank_model_dir: str = "models/reranker"
     embed_batch_size: int = 32
