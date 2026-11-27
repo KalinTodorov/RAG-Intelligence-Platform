@@ -6,14 +6,14 @@ Spec of record: `specs/rag-dd-platform-v1.md` (eval spec §2.11, AC-6, ACL gate)
 
 **Blocked by:** 07 — Grounded answers; 09 — Tracing + Langfuse; 11 — Corpus freeze + eval dataset.
 
-**Status:** in-progress (implemented + CI-green; live baseline + threshold approval pending)
+**Status:** done (2026-11-27; baseline + thresholds user-approved, record in eval/README.md)
 
 - [x] Runner drives the API seam over the frozen 300+ corpus with the approved dataset
 - [x] retrieval_hit_rate@k, citation_accuracy, abstention_correctness computed per run; abstention rate tracked and reported
 - [x] acl_leak_rate gate: any leak fails the run (test with a deliberately leaky fixture configuration proves the gate bites)
-- [ ] Runs recorded in Langfuse tagged with git SHA + config hash; per-item scores posted; two runs demonstrably comparable (AC-6)
+- [x] Runs recorded in Langfuse tagged with git SHA + config hash; per-item scores posted; two runs demonstrably comparable (AC-6) — both official runs carry all 53 items with per-item scores on the app's own query traces; `.scratch/compare_runs.py` re-verified 53/53 comparable live 2026-11-27
 - [x] CI eval smoke runs on fake providers, free and GPU-less
-- [ ] First baseline run completed; quality thresholds proposed from it (user approves)
+- [x] First baseline run completed; quality thresholds proposed from it (user approves) — two official runs, both PASS; floors 0.85 / 0.40 / 0.60 approved 2026-11-27, written to eval/thresholds.json
 - [x] Coverage gate ratcheted per the plan (12–13 hold at 84 per the README ratchet; app/evalrun.py at 97%, suite 98.6%)
 
 **Implementation notes (2026-11-27):** pure scoring + runner + Langfuse adapters in
@@ -40,3 +40,18 @@ VRAM budget); official runs use it. Two-axis code review (standards + spec) run 
 attribution, shared trace-output helper + config mapping, leaked_documents naming,
 order-independent drift test, live visibility drift check, top_k in the config hash,
 git_dirty in the report.
+
+Completion (2026-11-27, user approvals recorded in eval/README.md): two official baseline
+runs (git 136f3f85 — run 2 git_dirty=true with the recorder fix in tree, config ce9d4592,
+dataset v1, 8192 serving context) both PASS —
+hit_rate@8 0.941, citation 0.526/0.550, abstention_correct 0.679/0.698, acl_leak_rate 0.0;
+reports committed under eval/runs/. Approved regression floors written to
+eval/thresholds.json (0.85 / 0.40 / 0.60; leak gate stays hard, abstention never gated),
+pinned to the two baseline reports by a seam-3 test. Run-level scores now post via the
+SYNCHRONOUS score API (CreateScoreRequest with datasetRunId) — Langfuse v3 persists
+trace-less scores but its REST read API never lists them; verify in ClickHouse, never
+backfill on an empty REST list. The earlier misdiagnosis backfill created 10 duplicates +
+1 probe; all 11 deleted with user approval, one clean score set per run verified in
+ClickHouse. AC-6 re-proven live: .scratch/compare_runs.py, 53/53 items comparable, per-item
+scores on the app's own traces in both runs. Dominant quality gap: 7B over-abstains on
+~14/34 answerable items — ticket 13's territory, not a threshold problem.

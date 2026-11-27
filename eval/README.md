@@ -11,6 +11,8 @@ demo) may run on unapproved gold. See "Approval" below.
 | `corpus-manifest.json`   | The freeze: every eval-corpus document pinned by key + SHA-256 |
 | `dataset-v1.json`        | Gold dataset v1: 53 items, approved 2026-11-27 (see below)     |
 | `verification-report.json` | Programmatic verification evidence for the exact dataset bytes |
+| `thresholds.json`        | Approved regression floors, proposed from the baseline runs    |
+| `runs/*.json`            | Local run reports — ids and scores only, no document text      |
 
 ## Corpus freeze
 
@@ -139,9 +141,9 @@ configuration (a reranker override that promotes a restricted memo chunk
 into an outsider's top-k): it bites on the citation path AND on the
 retrieval-only path, even when the model abstains.
 
-Quality thresholds (`eval/thresholds.json`, optional) are proposed AFTER the
-first baseline run and require user approval; until then the leak gate is
-the only gate. A `None` metric (empty denominator) never satisfies a
+Quality thresholds (`eval/thresholds.json`) are proposed AFTER the first
+baseline run and require user approval — see "Baseline runs and approved
+thresholds" below. A `None` metric (empty denominator) never satisfies a
 threshold.
 
 ### Run identity and comparability (AC-6)
@@ -160,6 +162,15 @@ Per-item scores (`retrieval_hit`, `citation_accuracy`, `abstention_correct`,
 metric scores post against the dataset run. Any two runs sharing dataset +
 config hashes are comparable. The local report lands in
 `eval/runs/<run_name>.json` (ids and scores only — no document text).
+
+Run-level scores go through the **synchronous** score API
+(`client.api.score.create(CreateScoreRequest(datasetRunId=...))`), not the
+SDK's background `create_score` queue: a trace-less score gives the queue no
+delivery confirmation. Note that Langfuse v3's trace-oriented REST read API
+never lists trace-less scores — `GET /api/public/scores` returns empty even
+though ingestion persisted them. Confirm run-level scores in ClickHouse
+(the `scores` table in `langfuse-clickhouse`); an empty REST list is **not**
+evidence of a dropped score, and re-posting on that basis creates duplicates.
 
 ### Running
 
@@ -186,6 +197,53 @@ CI runs the eval smoke (`pytest -m eval_smoke`, also a dedicated CI stage):
 the fixture-reachable subset of the approved dataset over an isolated
 Postgres holding exactly the 12 committed fixtures, on the deterministic
 fake providers — free, fast, no GPU, no Langfuse.
+
+### Baseline runs and approved thresholds
+
+Two official baseline runs over the full frozen corpus, real providers
+(`qwen2.5:7b-instruct` + `nomic-embed-text`, reranker off, `top_k=8`, 8192
+serving context), git `136f3f85`, config `ce9d4592`, dataset v1 — both
+**PASS** with `acl_leak_rate = 0.0` and no gate violations:
+
+| Run (UTC) | hit_rate@8 | citation_accuracy | abstention_correctness | abstention_rate |
+| --------- | ---------- | ----------------- | ---------------------- | --------------- |
+| `…20261127T005429Z` | 0.941 | 0.526 | 0.679 | 0.604 |
+| `…20261127T010536Z` | 0.941 | 0.550 | 0.698 | 0.585 |
+
+Full names: `eval-v1-136f3f85-ce9d4592-20261127T005429Z` and
+`eval-v1-136f3f85-ce9d4592-20261127T010536Z`; reports in `eval/runs/`.
+Both carry all 53 items with per-item scores on the app's own query traces
+and the five run-level metric scores on the dataset run — identical item
+sets and identical dataset + config hashes, so they are comparable (AC-6).
+The first run is clean at `136f3f85`; the second records `git_dirty: true`
+(the synchronous run-level-score recorder fix was in the working tree, not
+yet committed). The config hash covers serving configuration only, so the
+two runs remain comparable; the dirty flag is preserved for provenance.
+
+**Approved regression floors** (`eval/thresholds.json`, user-approved
+2026-11-27):
+
+| Key | Floor | Baseline |
+| --- | ----- | -------- |
+| `retrieval_hit_rate_min` | 0.85 | 0.941 |
+| `citation_accuracy_min` | 0.40 | 0.526 / 0.550 |
+| `abstention_correctness_min` | 0.60 | 0.679 / 0.698 |
+
+These are regression floors, not quality targets: they leave headroom for 7B
+sampling variance while catching a real drop. `acl_leak_rate = 0` stays a
+hard gate and `abstention_rate` is never gated. The dominant quality gap is
+over-abstention — the 7B abstains on ~14 of 34 answerable items (per-type
+abstention: answerable 0.41–0.44, acl_negative 0.89, unanswerable 0.90) —
+which ticket 13's judge and later prompt work address, not these floors.
+`tests/test_evalrun.py::test_approved_thresholds_pass_on_the_committed_baselines`
+pins the approved floors to these two reports.
+
+Recording cleanup (user-approved 2026-11-27): a backfill during the
+score-visibility diagnosis had created 10 duplicate run-level scores plus 1
+`probe_run_score`. Those 11 rows were deleted from ClickHouse, leaving
+exactly one score per metric per official run (verified: 5 per run, values
+unchanged). The backfill script was removed; `.scratch/check_run_recording.py`
+remains as the read-only recording check.
 
 ## Approval (human gate)
 

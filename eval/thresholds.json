@@ -1,0 +1,5 @@
+{
+  "retrieval_hit_rate_min": 0.85,
+  "citation_accuracy_min": 0.4,
+  "abstention_correctness_min": 0.6
+}

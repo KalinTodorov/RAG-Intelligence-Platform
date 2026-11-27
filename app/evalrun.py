@@ -39,6 +39,7 @@ from langfuse.api import NotFoundError
 from langfuse.api.resources.dataset_run_items.types.create_dataset_run_item_request import (
     CreateDatasetRunItemRequest,
 )
+from langfuse.api.resources.score.types.create_score_request import CreateScoreRequest
 
 from app.config import Settings
 from app.evalkit import CorpusManifest, EvalDataset, EvalItem, caller_can_access
@@ -442,8 +443,13 @@ class _RunItemsClient(Protocol):
     def create(self, *, request: Any) -> Any: ...
 
 
+class _ScoreClient(Protocol):
+    def create(self, *, request: Any) -> Any: ...
+
+
 class _Api(Protocol):
     dataset_run_items: _RunItemsClient
+    score: _ScoreClient
 
 
 class LangfuseLike(Protocol):
@@ -600,13 +606,22 @@ class LangfuseRunRecorder:
             run_name=self._run_name,
         )
         for payload in run_score_payloads(report):
+            # Synchronous /scores endpoint, NOT the SDK's background
+            # create_score queue: run-level scores are trace-less, so the
+            # queue gives no delivery confirmation and the trace-oriented
+            # read API never lists them. The synchronous call confirms the
+            # write immediately (verified live against ClickHouse).
             await asyncio.to_thread(
-                self._client.create_score,
-                dataset_run_id=run.id,
-                metadata={
-                    "git_sha": report.git_sha,
-                    "config_hash": report.config_hash,
-                    "run_name": report.run_name,
-                },
-                **payload,
+                self._client.api.score.create,
+                request=CreateScoreRequest(
+                    datasetRunId=run.id,
+                    name=payload["name"],
+                    value=payload["value"],
+                    dataType=payload["data_type"],
+                    metadata={
+                        "git_sha": report.git_sha,
+                        "config_hash": report.config_hash,
+                        "run_name": report.run_name,
+                    },
+                ),
             )

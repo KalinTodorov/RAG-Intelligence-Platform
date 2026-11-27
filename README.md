@@ -233,6 +233,15 @@ first baseline run and user-approved, never set before. CI runs a free, GPU-less
 (`pytest -m eval_smoke`) on the deterministic fake providers over an isolated fixture
 corpus. Definitions, run instructions, and reports: `eval/README.md`, `eval/runs/`.
 
+**Baseline (2026-11-27, real models, 53 items, `top_k=8`, reranker off):** two official runs
+at git `136f3f85` / config `ce9d4592` (the second with the recorder fix still uncommitted —
+`git_dirty: true`), both PASS with `acl_leak_rate = 0.0` — `retrieval_hit_rate@8` 0.941,
+`citation_accuracy` 0.526 / 0.550, `abstention_correctness` 0.679 / 0.698, abstention rate
+0.604 / 0.585 (tracked, never gated). The approved regression floors in `eval/thresholds.json`
+are 0.85 / 0.40 / 0.60; the leak gate stays hard at zero. The dominant quality gap is
+over-abstention on answerable items (~14 of 34), which the judge ticket addresses. Baseline
+table, approval record, and the Langfuse run-level-score visibility caveat: `eval/README.md`.
+
 ### Tracing (Langfuse v3)
 
 Every query runs inside **one Langfuse trace** with spans `auth`, `embed_query`,
@@ -344,8 +353,8 @@ as its tests land.
 | 09     | tracing (Langfuse)                 | 80%  |
 | 10     | EDGAR scale                        | 82%  |
 | 11     | corpus freeze + eval dataset       | 84%  |
-| 12     | eval runner + leak gate (current)  | 84%  |
-| 13     | judge calibration                  | 84%  |
+| 12     | eval runner + leak gate            | 84%  |
+| 13     | judge calibration (current)        | 84%  |
 | 14     | demo walkthrough                   | 85%  |
 | 15     | reranker experiment                | 85%  |
 | 16     | acceptance polish                  | 85%  |

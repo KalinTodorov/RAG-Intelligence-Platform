@@ -18,7 +18,7 @@ from langfuse import Langfuse
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "http://localhost:3000"
 PUBLIC_KEY = "pk-lf-local-dev"
-SECRET_KEY = "sk-lf-local-dev"  # noqa: S105 - local-demo key, matches compose provisioning
+SECRET_KEY = "sk-lf-local-dev"
 DATASET = "rag-dd-eval"
 
 

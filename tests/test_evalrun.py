@@ -8,6 +8,7 @@ as the provider fakes. The API-seam runner tests live in test_eval_runner.py.
 
 import hashlib
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -394,6 +395,29 @@ def test_check_thresholds() -> None:
     assert check_thresholds(empty, {"retrieval_hit_rate_min": 0.0}) != []
 
 
+def test_approved_thresholds_pass_on_the_committed_baselines() -> None:
+    # The user-approved regression floors (2026-11-27) must hold on the two
+    # baseline runs they were proposed from. Pinned by name: later experiment
+    # reports (e.g. the reranker comparison) are not retroactively gated.
+    root = Path(__file__).resolve().parents[1]
+    thresholds = json.loads((root / "eval" / "thresholds.json").read_text(encoding="utf-8"))
+    assert thresholds == {
+        "retrieval_hit_rate_min": 0.85,
+        "citation_accuracy_min": 0.40,
+        "abstention_correctness_min": 0.60,
+    }
+    for run_name in (
+        "eval-v1-136f3f85-ce9d4592-20261127T005429Z",
+        "eval-v1-136f3f85-ce9d4592-20261127T010536Z",
+    ):
+        report_path = root / "eval" / "runs" / f"{run_name}.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        metrics = RunMetrics(**report["metrics"])
+        assert check_thresholds(metrics, thresholds) == []
+        assert report["gate_violations"] == []
+        assert report["passed"] is True
+
+
 def test_dataset_fixture_roundtrip() -> None:
     # The scoring helpers must accept the committed dataset's own shape.
     dataset = EvalDataset.model_validate(
@@ -445,13 +469,23 @@ async def test_trace_reader_fails_loud_on_timeout() -> None:
     await reader.aclose()
 
 
+class _StubScoreClient:
+    def __init__(self, parent: "StubLangfuse") -> None:
+        self._parent = parent
+
+    def create(self, *, request: Any) -> Any:
+        self._parent.run_scores.append(request)
+        return SimpleNamespace(id="score-1")
+
+
 class StubLangfuse:
     """Scripted stand-in for the Langfuse client slice the recorder uses —
     the same pattern as ScriptedLLM for the provider seam."""
 
     def __init__(self, *, dataset_exists: bool = False) -> None:
-        self.api = SimpleNamespace(dataset_run_items=self)
+        self.api = SimpleNamespace(dataset_run_items=self, score=_StubScoreClient(self))
         self.run_items: list[Any] = []
+        self.run_scores: list[Any] = []
         self.scores: list[dict[str, Any]] = []
         self.created_datasets: list[str] = []
         self.created_items: list[str] = []
@@ -585,17 +619,20 @@ async def test_recorder_finalize_posts_run_level_metric_scores() -> None:
     )
     report = make_report([make_score()])
     await recorder.finalize(report)
-    assert stub.scores
-    assert all(s["dataset_run_id"] == "run-42" for s in stub.scores)
-    assert {s["name"] for s in stub.scores} == {
+    # Run-level scores go through the SYNCHRONOUS score API (confirmed
+    # writes for trace-less scores), linked to the dataset run.
+    assert stub.run_scores
+    assert not stub.scores
+    assert all(s.dataset_run_id == "run-42" for s in stub.run_scores)
+    assert {s.name for s in stub.run_scores} == {
         "retrieval_hit_rate",
         "citation_accuracy",
         "abstention_correctness",
         "acl_leak_rate",
         "abstention_rate",
     }
-    assert all(s["metadata"]["git_sha"] == "a" * 40 for s in stub.scores)
-    assert all(s["metadata"]["config_hash"] == "b" * 64 for s in stub.scores)
+    assert all(s.metadata["git_sha"] == "a" * 40 for s in stub.run_scores)
+    assert all(s.metadata["config_hash"] == "b" * 64 for s in stub.run_scores)
 
 
 def test_item_score_payloads_track_abstention_without_gating_it() -> None:

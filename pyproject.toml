@@ -91,3 +91,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC", "S", "RUF"]
 # S105/S603: test literals ("not.a.jwt", persona keys) and subprocess calls to
 # this repo's own scripts are not secrets or untrusted input.
 "tests/**" = ["S101", "S105", "S603"]
+# S101: the .scratch proof scripts assert their evidence inline (same role as
+# tests); S105/S603/S607: local-demo keys and fixed calls to this repo's own
+# compose stack, never untrusted input.
+".scratch/**" = ["S101", "S105", "S603", "S607"]

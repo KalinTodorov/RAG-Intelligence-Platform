@@ -2,6 +2,7 @@
 
 import asyncio
 from collections import Counter
+from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -9,20 +10,18 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.config import Settings
 from app.evalkit import CorpusManifest
 
+MANIFEST = CorpusManifest.model_validate_json(
+    Path("eval/corpus-manifest.json").read_text(encoding="utf-8")
+)
+QUERY = text("select tenant_id, status, content_hash, title from documents order by created_at")
+
 
 async def main() -> None:
     settings = Settings()
-    manifest = CorpusManifest.model_validate_json(
-        open("eval/corpus-manifest.json", encoding="utf-8").read()
-    )
-    hashes = {d.sha256 for d in manifest.documents}
+    hashes = {d.sha256 for d in MANIFEST.documents}
     engine = create_async_engine(settings.migration_database_url or settings.database_url)
     async with engine.connect() as conn:
-        rows = (
-            await conn.execute(
-                text("select tenant_id, status, content_hash, title from documents order by created_at")
-            )
-        ).all()
+        rows = (await conn.execute(QUERY)).all()
     await engine.dispose()
     print("total docs:", len(rows))
     print("by tenant/status:", Counter((str(r[0])[:8], r[1]) for r in rows))

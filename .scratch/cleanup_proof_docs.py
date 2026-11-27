@@ -11,6 +11,7 @@ Dry-run by default; --apply executes the deletes.
 
 import asyncio
 import sys
+from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -18,14 +19,15 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.config import Settings
 from app.evalkit import CorpusManifest
 
+MANIFEST = CorpusManifest.model_validate_json(
+    Path("eval/corpus-manifest.json").read_text(encoding="utf-8")
+)
+
 
 async def main() -> None:
     apply = "--apply" in sys.argv
     settings = Settings()
-    manifest = CorpusManifest.model_validate_json(
-        open("eval/corpus-manifest.json", encoding="utf-8").read()
-    )
-    frozen = {d.sha256 for d in manifest.documents}
+    frozen = {d.sha256 for d in MANIFEST.documents}
     engine = create_async_engine(settings.migration_database_url or settings.database_url)
     async with engine.begin() as conn:
         rows = (
