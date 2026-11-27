@@ -6,12 +6,26 @@ Spec of record: `specs/rag-dd-platform-v1.md` (eval spec §2.11, corpus decision
 
 **Blocked by:** 10 — EDGAR scale.
 
-**Status:** ready-for-agent
+**Status:** done (user approved 2026-11-27; record in eval/README.md)
 
-- [ ] Corpus manifest frozen: document ids + content hashes for fixtures and the EDGAR eval set
-- [ ] 40–60 approved items covering all three types and the five personas
-- [ ] Every gold passage verified verbatim against its document programmatically; verification report retained
-- [ ] acl_negative items: the answer exists ONLY in a restricted fixture the item's caller cannot access
-- [ ] Caller identities match the seeded personas exactly
-- [ ] User approval recorded for the freeze and the dataset (human gate)
-- [ ] Dataset versioned so runs can reference it immutably
+- [x] Corpus manifest frozen: document ids + content hashes for fixtures and the EDGAR eval set
+- [x] 40–60 approved items covering all three types and the five personas (53 items, approved 2026-11-27)
+- [x] Every gold passage verified verbatim against its document programmatically; verification report retained
+- [x] acl_negative items: the answer exists ONLY in a restricted fixture the item's caller cannot access
+- [x] Caller identities match the seeded personas exactly
+- [x] User approval recorded for the freeze and the dataset (human gate)
+- [x] Dataset versioned so runs can reference it immutably
+
+**Implementation notes (2026-11-27):** freeze = `eval/corpus-manifest.json` (323 docs:
+320 EDGAR + 9 committed AAPL/AMD/IBM fixtures byte-identical to their EDGAR twins + 3
+synthetic restricted memos), built by `scripts/freeze_corpus.py`, pure logic in
+`app/evalkit.py`. Dataset = `eval/dataset-v1.json` (34 answerable / 9 acl_negative /
+10 unanswerable across all five personas). `scripts/verify_eval_dataset.py` scanned all
+323 documents: every gold passage verbatim in a single production chunk (citation-verifier
+match rule), acl_negative passages absent corpus-wide outside their gold set, unanswerable
+absent-fact probes absent corpus-wide; report = `eval/verification-report.json` (pins
+dataset + manifest SHA-256). CI-safe subset: `tests/test_eval_dataset.py`. Coverage gate
+ratcheted 82 → 84. Approval record lives in `eval/README.md`. Fixture set = 9 filings
+(3 companies × 3 years, the spec's "~10–20" floor within tilde tolerance) + 3 memos =
+12 committed fixture documents; unanswerable items require evidence (absent_probes or a
+cross-tenant caller), enforced by the validator.

@@ -1,0 +1,31 @@
+# Credit Watchlist Memo — Meridian Logistics (Deal Confidential)
+
+To: Risk Committee, Alpha Capital
+From: Tom Okonkwo, Credit Analysis
+Date: 2026-11-02
+Re: Meridian Logistics — downgrade recommendation and provisioning
+
+## Exposure Summary
+
+Alpha Capital's total exposure to Meridian Logistics is 240 million USD
+across two facilities: a 160 million USD senior secured term loan and an
+80 million USD revolving credit commitment, of which 55 million USD is
+drawn. The term loan matures in June 2028 and is secured by first liens
+on Meridian's warehouse portfolio.
+
+## Covenant Breach
+
+Meridian Logistics reported a net leverage ratio of 5.2x for the quarter
+ended 2026-09-30, against a covenant ceiling of 4.5x. This is the second
+consecutive quarter of breach. The borrower has requested a waiver; the
+credit team recommends declining the waiver and negotiating a repricing
+instead.
+
+## Recommendation
+
+Tom Okonkwo recommends downgrading the internal rating on Meridian
+Logistics from BBB- equivalent to speculative grade, and booking a provision
+of 32 million USD in the fourth quarter of 2026. The watchlist committee
+will vote on the downgrade at its 2026-11-09 session. Recovery analysis
+under a liquidation scenario estimates 68 cents on the dollar for the
+senior secured term loan.

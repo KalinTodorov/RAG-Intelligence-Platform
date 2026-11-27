@@ -1,0 +1,38 @@
+# Project Falcon — Acquisition Memo (Deal Confidential)
+
+To: Deal Committee, Alpha Capital
+From: Priya Raman, Deal Lead
+Date: 2026-10-14
+Re: Project Falcon — proposed acquisition of Northwind Analytics
+
+## Recommendation
+
+The deal team recommends a binding offer for Northwind Analytics, a private
+data-pipeline vendor, under the codename Project Falcon. The proposed
+consideration is 1.85 billion USD in cash, equivalent to 42.50 USD per share
+on a fully diluted basis. Northwind's board has indicated informal support
+at that price, subject to confirmatory diligence.
+
+## Key Terms
+
+The merger agreement carries a termination fee of 65 million USD payable by
+Northwind Analytics if its board accepts a superior proposal. Closing is
+expected in the third quarter of 2027, subject to HSR clearance and the
+absence of a material adverse effect. The retention package for Northwind's
+engineering leadership totals 18 million USD, vesting over 24 months from
+closing.
+
+## Diligence Findings
+
+Customer concentration is the principal risk: Northwind's three largest
+customers account for 61 percent of trailing-twelve-month revenue, and the
+largest contract renews in March 2027. The quality-of-earnings review
+identified 7.4 million USD of one-time professional-services revenue that
+the deal team has excluded from the run-rate model. No material litigation
+was identified in the legal diligence report dated 2026-09-28.
+
+## Next Steps
+
+Priya Raman will circulate the final offer letter for Deal Committee sign-off
+by 2026-10-21. Financing is fully committed from the firm's balance sheet;
+no external debt is required for Project Falcon.

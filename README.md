@@ -190,6 +190,25 @@ Measured on the dev laptop (RTX 4060 8 GB, 32 GB RAM, Docker/WSL2, real Ollama
   healthz p50/p95/max = 31/109/687 ms, list = 140/297/906 ms, jobs = 109/219/766 ms
   (probe timeout 10 s, blocked threshold 5 s).
 
+### Corpus freeze and eval dataset
+
+`scripts/freeze_corpus.py` pins the whole eval corpus — 320 EDGAR 10-Ks, 9 committed
+filing fixtures (AAPL/AMD/IBM × 3 years, byte-identical to their EDGAR twins so hash dedup
+keeps ingest idempotent), and 3 synthetic restricted memos — into `eval/corpus-manifest.json`
+(corpus keys + SHA-256, cross-checked against the bulk-ingest report: every document `ready`).
+Any later corpus change invalidates the gold passages, so the freeze gates the eval runner
+and the demo.
+
+`eval/dataset-v1.json` is the agent-drafted gold dataset: **53 items** (34 answerable,
+9 acl_negative, 10 unanswerable) across all five seeded personas. Every gold passage is
+verified verbatim against production parse + chunk output with the citation verifier's exact
+match rule (whitespace-collapsed, case-sensitive, single chunk); acl_negative passages are
+additionally proven absent from every other corpus document. Unanswerable items carry either
+absent-fact probes checked corpus-wide (7 items) or a cross-tenant caller with no accessible
+documents (3 items). `scripts/verify_eval_dataset.py` runs the full
+323-document scan and writes `eval/verification-report.json`; CI runs the corpus-free subset.
+The freeze and dataset are **human-gated** — see `eval/README.md` for the approval record.
+
 ### Tracing (Langfuse v3)
 
 Every query runs inside **one Langfuse trace** with spans `auth`, `embed_query`,
@@ -299,8 +318,9 @@ as its tests land.
 | 07     | grounded answers                   | 78%  |
 | 08     | live ACL grant/revoke              | 80%  |
 | 09     | tracing (Langfuse)                 | 80%  |
-| 10     | EDGAR scale (current)              | 82%  |
-| 11–13  | corpus freeze + eval harness       | 84%  |
+| 10     | EDGAR scale                        | 82%  |
+| 11     | corpus freeze + eval dataset (current) | 84%  |
+| 12–13  | eval runner + judge calibration    | 84%  |
 | 14     | demo walkthrough                   | 85%  |
 | 15     | reranker experiment                | 85%  |
 | 16     | acceptance polish                  | 85%  |

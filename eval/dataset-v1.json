@@ -1,0 +1,727 @@
+{
+  "dataset_version": "1",
+  "items": [
+    {
+      "id": "ans-aapl-fy24-buyback",
+      "type": "answerable",
+      "question": "How much of its common stock did Apple repurchase during fiscal 2024, and how much did it pay in dividends and dividend equivalents?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000320193-24-000123"],
+      "gold_passages": [
+        {
+          "document_id": "0000320193-24-000123",
+          "passage": "During 2024, the Company repurchased $95.0 billion of its common stock and paid dividends and dividend equivalents of $15.2 billion."
+        }
+      ],
+      "reference_answer": "Apple repurchased $95.0 billion of its common stock during 2024 and paid dividends and dividend equivalents of $15.2 billion.",
+      "notes": "AAPL FY2024 10-K, capital return program note."
+    },
+    {
+      "id": "ans-aapl-fy24-dividend",
+      "type": "answerable",
+      "question": "What change did Apple make to its quarterly dividend in May 2024?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000320193-24-000123"],
+      "gold_passages": [
+        {
+          "document_id": "0000320193-24-000123",
+          "passage": "In May 2024, the Company announced a new share repurchase program of up to $110 billion and raised its quarterly dividend from $0.24 to $0.25 per share beginning in May 2024."
+        }
+      ],
+      "reference_answer": "Apple raised its quarterly dividend from $0.24 to $0.25 per share beginning in May 2024.",
+      "notes": "AAPL FY2024 10-K, capital return program note."
+    },
+    {
+      "id": "ans-aapl-fy24-segments",
+      "type": "answerable",
+      "question": "What are Apple's reportable segments according to its fiscal 2024 Form 10-K?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000320193-24-000123"],
+      "gold_passages": [
+        {
+          "document_id": "0000320193-24-000123",
+          "passage": "The Company’s reportable segments consist of the Americas, Europe, Greater China, Japan and Rest of Asia Pacific."
+        }
+      ],
+      "reference_answer": "Apple's reportable segments are the Americas, Europe, Greater China, Japan and Rest of Asia Pacific.",
+      "notes": "AAPL FY2024 10-K, segment note. Passage carries a curly apostrophe."
+    },
+    {
+      "id": "ans-aapl-fy25-buyback",
+      "type": "answerable",
+      "question": "How much of its common stock did Apple repurchase during fiscal 2025?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000320193-25-000079"],
+      "gold_passages": [
+        {
+          "document_id": "0000320193-25-000079",
+          "passage": "During 2025, the Company repurchased $89.3 billion of its common stock and paid dividends and dividend equivalents of $15.4 billion."
+        }
+      ],
+      "reference_answer": "Apple repurchased $89.3 billion of its common stock during 2025.",
+      "notes": "AAPL FY2025 10-K, capital return program note."
+    },
+    {
+      "id": "ans-aapl-fy25-employees",
+      "type": "answerable",
+      "question": "Approximately how many full-time equivalent employees did Apple have as of September 27, 2025?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000320193-25-000079"],
+      "gold_passages": [
+        {
+          "document_id": "0000320193-25-000079",
+          "passage": "As of September 27, 2025, the Company had approximately 166,000 full-time equivalent employees."
+        }
+      ],
+      "reference_answer": "Approximately 166,000 full-time equivalent employees.",
+      "notes": "AAPL FY2025 10-K, human capital section."
+    },
+    {
+      "id": "ans-aapl-fy26-dividend",
+      "type": "answerable",
+      "question": "What quarterly dividend change did Apple announce in April 2026?",
+      "caller": "admin-a",
+      "gold_document_ids": ["0000320193-26-000026"],
+      "gold_passages": [
+        {
+          "document_id": "0000320193-26-000026",
+          "passage": "In April 2026, the Company announced a new share repurchase program of up to $100 billion and raised its quarterly dividend from $0.26 to $0.27 per share beginning in May 2026."
+        }
+      ],
+      "reference_answer": "Apple raised its quarterly dividend from $0.26 to $0.27 per share beginning in May 2026.",
+      "notes": "AAPL FY2026 10-K, capital return program note."
+    },
+    {
+      "id": "ans-amd-fy23-net-income",
+      "type": "answerable",
+      "question": "What was AMD's net income for 2023, and how did it compare with the prior year?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000002488-24-000012"],
+      "gold_passages": [
+        {
+          "document_id": "0000002488-24-000012",
+          "passage": "Net income for 2023 was $854 million compared to $1.3 billion in the prior year."
+        }
+      ],
+      "reference_answer": "AMD's net income for 2023 was $854 million, down from $1.3 billion in the prior year.",
+      "notes": "AMD FY2023 10-K, MD&A."
+    },
+    {
+      "id": "ans-amd-fy23-customer-concentration",
+      "type": "answerable",
+      "question": "What share of AMD's consolidated net revenue came from one customer for the year ended December 30, 2023?",
+      "caller": "admin-a",
+      "gold_document_ids": ["0000002488-24-000012"],
+      "gold_passages": [
+        {
+          "document_id": "0000002488-24-000012",
+          "passage": "One customer accounted for 18% of our consolidated net revenue for the year ended December 30, 2023."
+        }
+      ],
+      "reference_answer": "One customer accounted for 18% of AMD's consolidated net revenue for the year ended December 30, 2023.",
+      "notes": "AMD FY2023 10-K, customer concentration disclosure."
+    },
+    {
+      "id": "ans-amd-fy24-net-income",
+      "type": "answerable",
+      "question": "What was AMD's net income for 2024?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000002488-25-000012"],
+      "gold_passages": [
+        {
+          "document_id": "0000002488-25-000012",
+          "passage": "Net income for 2024 was $1.6 billion compared to $854 million in the prior year."
+        }
+      ],
+      "reference_answer": "AMD's net income for 2024 was $1.6 billion, up from $854 million in the prior year.",
+      "notes": "AMD FY2024 10-K, MD&A."
+    },
+    {
+      "id": "ans-amd-fy24-segments",
+      "type": "answerable",
+      "question": "What three reportable segments did AMD describe in its fiscal 2024 Form 10-K?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000002488-25-000012"],
+      "gold_passages": [
+        {
+          "document_id": "0000002488-25-000012",
+          "passage": "As a result, we will have three reportable segments: Data Center, Client and Gaming, and Embedded."
+        }
+      ],
+      "reference_answer": "Data Center, Client and Gaming, and Embedded.",
+      "notes": "AMD FY2024 10-K, segment realignment."
+    },
+    {
+      "id": "ans-amd-fy25-employees",
+      "type": "answerable",
+      "question": "Approximately how many employees did AMD have in its global workforce as of December 27, 2025?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000002488-26-000018"],
+      "gold_passages": [
+        {
+          "document_id": "0000002488-26-000018",
+          "passage": "As of December 27, 2025, we had approximately 31,000 employees in our global workforce."
+        }
+      ],
+      "reference_answer": "Approximately 31,000 employees.",
+      "notes": "AMD FY2025 10-K, human capital section."
+    },
+    {
+      "id": "ans-ibm-fy23-incorporation",
+      "type": "answerable",
+      "question": "When and where was IBM incorporated, and under what original name?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000051143-24-000012"],
+      "gold_passages": [
+        {
+          "document_id": "0000051143-24-000012",
+          "passage": "International Business Machines Corporation (IBM or the company) was incorporated in the State of New York on June 16, 1911, as the Computing-Tabulating-Recording Co."
+        }
+      ],
+      "reference_answer": "IBM was incorporated in the State of New York on June 16, 1911, as the Computing-Tabulating-Recording Co.",
+      "notes": "IBM FY2023 10-K, Business section."
+    },
+    {
+      "id": "ans-ibm-fy24-buyback-suspension",
+      "type": "answerable",
+      "question": "When did IBM suspend its share repurchase program, according to its fiscal 2024 Form 10-K?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000051143-25-000015"],
+      "gold_passages": [
+        {
+          "document_id": "0000051143-25-000015",
+          "passage": "The company suspended its share repurchase program at the time of the Red Hat closing in 2019."
+        }
+      ],
+      "reference_answer": "IBM suspended its share repurchase program at the time of the Red Hat closing in 2019.",
+      "notes": "IBM FY2024 10-K, equity compensation plan discussion."
+    },
+    {
+      "id": "ans-ibm-fy25-consulting",
+      "type": "answerable",
+      "question": "How does IBM describe its Consulting segment in its fiscal 2025 Form 10-K?",
+      "caller": "admin-a",
+      "gold_document_ids": ["0000051143-26-000010"],
+      "gold_passages": [
+        {
+          "document_id": "0000051143-26-000010",
+          "passage": "Consulting integrates strategy, experience design, technology and operations expertise by domain across industries to deliver transformation for clients."
+        }
+      ],
+      "reference_answer": "Consulting integrates strategy, experience design, technology and operations expertise by domain across industries to deliver transformation for clients.",
+      "notes": "IBM FY2025 10-K, Business section."
+    },
+    {
+      "id": "ans-nvda-fy24-rnd-inception",
+      "type": "answerable",
+      "question": "How much had NVIDIA invested in research and development since its inception, according to its fiscal 2024 Form 10-K?",
+      "caller": "member-a",
+      "gold_document_ids": ["0001045810-24-000029"],
+      "gold_passages": [
+        {
+          "document_id": "0001045810-24-000029",
+          "passage": "We have invested over $45.3 billion in research and development since our inception, yielding inventions that are essential to modern computing."
+        }
+      ],
+      "reference_answer": "Over $45.3 billion in research and development since inception.",
+      "notes": "NVDA FY2024 10-K, Business section."
+    },
+    {
+      "id": "ans-nvda-fy26-h20-charge",
+      "type": "answerable",
+      "question": "What charge impacted NVIDIA's gross margin in fiscal 2026 related to H20 excess inventory and purchase obligations?",
+      "caller": "admin-a",
+      "gold_document_ids": ["0001045810-26-000021"],
+      "gold_passages": [
+        {
+          "document_id": "0001045810-26-000021",
+          "passage": "The gross margin decrease was also impacted by a $4.5 billion charge associated with H20 excess inventory and purchase obligations."
+        }
+      ],
+      "reference_answer": "A $4.5 billion charge associated with H20 excess inventory and purchase obligations.",
+      "notes": "NVDA FY2026 10-K, MD&A gross margin discussion."
+    },
+    {
+      "id": "ans-googl-fy23-ad-revenue-share",
+      "type": "answerable",
+      "question": "What share of Alphabet's total revenues came from online advertising in 2023?",
+      "caller": "member-a",
+      "gold_document_ids": ["0001652044-24-000022"],
+      "gold_passages": [
+        {
+          "document_id": "0001652044-24-000022",
+          "passage": "We generated more than 75% of total revenues from online advertising in 2023."
+        }
+      ],
+      "reference_answer": "More than 75% of total revenues came from online advertising in 2023.",
+      "notes": "GOOGL FY2023 10-K, Business section."
+    },
+    {
+      "id": "ans-googl-fy24-first-dividend",
+      "type": "answerable",
+      "question": "When did Alphabet announce and begin paying regular cash dividends?",
+      "caller": "member-a",
+      "gold_document_ids": ["0001652044-25-000014"],
+      "gold_passages": [
+        {
+          "document_id": "0001652044-25-000014",
+          "passage": "In April 2024, we announced the approval of our cash dividend program and began paying regular cash dividends to our Class A, Class B, and Class C stockholders."
+        }
+      ],
+      "reference_answer": "In April 2024, Alphabet announced its cash dividend program and began paying regular cash dividends to Class A, Class B, and Class C stockholders.",
+      "notes": "GOOGL FY2024 10-K, dividend policy."
+    },
+    {
+      "id": "ans-jnj-fy23-dividend-streak",
+      "type": "answerable",
+      "question": "For how many consecutive years had Johnson & Johnson increased its dividend as of 2023?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000200406-24-000013"],
+      "gold_passages": [
+        {
+          "document_id": "0000200406-24-000013",
+          "passage": "The Company increased its dividend in 2023 for the 61st consecutive year."
+        }
+      ],
+      "reference_answer": "2023 marked the 61st consecutive year of dividend increases.",
+      "notes": "JNJ FY2023 10-K, MD&A dividends."
+    },
+    {
+      "id": "ans-jnj-fy24-dividends-per-share",
+      "type": "answerable",
+      "question": "What cash dividends per share did Johnson & Johnson pay in 2024 and 2023?",
+      "caller": "admin-a",
+      "gold_document_ids": ["0000200406-25-000038"],
+      "gold_passages": [
+        {
+          "document_id": "0000200406-25-000038",
+          "passage": "Cash dividends paid were $4.91 per share in 2024 and $4.70 per share in 2023."
+        }
+      ],
+      "reference_answer": "$4.91 per share in 2024 and $4.70 per share in 2023.",
+      "notes": "JNJ FY2024 10-K, MD&A dividends."
+    },
+    {
+      "id": "ans-ko-fy24-employees",
+      "type": "answerable",
+      "question": "Approximately how many employees did Coca-Cola have as of December 31, 2024, and how many were located in the United States?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000021344-25-000011"],
+      "gold_passages": [
+        {
+          "document_id": "0000021344-25-000011",
+          "passage": "As of December 31, 2024 and 2023, our Company had approximately 69,700 and 79,100 employees, respectively, of which approximately 8,900 and 9,000, respectively, were located in the United States."
+        }
+      ],
+      "reference_answer": "Approximately 69,700 employees as of December 31, 2024, of which approximately 8,900 were located in the United States.",
+      "notes": "KO FY2024 10-K, human capital section."
+    },
+    {
+      "id": "ans-cat-fy24-revenue",
+      "type": "answerable",
+      "question": "What were Caterpillar's sales and revenues in 2024?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000018230-25-000008"],
+      "gold_passages": [
+        {
+          "document_id": "0000018230-25-000008",
+          "passage": "With 2024 sales and revenues of $64.809 billion, Caterpillar is the world’s leading manufacturer of construction and mining equipment, off-highway diesel and natural gas engines, industrial gas turbines and diesel-electric locomotives."
+        }
+      ],
+      "reference_answer": "Caterpillar's 2024 sales and revenues were $64.809 billion.",
+      "notes": "CAT FY2024 10-K, overview. Passage carries a curly apostrophe."
+    },
+    {
+      "id": "ans-cat-fy25-operating-margin",
+      "type": "answerable",
+      "question": "What was Caterpillar's operating profit as a percent of sales and revenues in 2025, compared with 2024?",
+      "caller": "admin-a",
+      "gold_document_ids": ["0000018230-26-000008"],
+      "gold_passages": [
+        {
+          "document_id": "0000018230-26-000008",
+          "passage": "Operating profit as a percent of sales and revenues was 16.5 percent in 2025, compared with 20.2 percent in 2024."
+        }
+      ],
+      "reference_answer": "16.5 percent in 2025, compared with 20.2 percent in 2024.",
+      "notes": "CAT FY2025 10-K, MD&A."
+    },
+    {
+      "id": "ans-ba-fy25-incorporation",
+      "type": "answerable",
+      "question": "When and where was Boeing originally incorporated, and when did it reincorporate in Delaware?",
+      "caller": "member-a",
+      "gold_document_ids": ["0001628280-26-004357"],
+      "gold_passages": [
+        {
+          "document_id": "0001628280-26-004357",
+          "passage": "Boeing was originally incorporated in the State of Washington in 1916 and reincorporated in Delaware in 1934."
+        }
+      ],
+      "reference_answer": "Boeing was originally incorporated in the State of Washington in 1916 and reincorporated in Delaware in 1934.",
+      "notes": "BA FY2025 10-K, other information."
+    },
+    {
+      "id": "ans-nflx-fy24-employees",
+      "type": "answerable",
+      "question": "Approximately how many full-time employees did Netflix have as of December 31, 2024?",
+      "caller": "member-a",
+      "gold_document_ids": ["0001065280-25-000044"],
+      "gold_passages": [
+        {
+          "document_id": "0001065280-25-000044",
+          "passage": "As of December 31, 2024, we had approximately 14,000 full-time employees."
+        }
+      ],
+      "reference_answer": "Approximately 14,000 full-time employees.",
+      "notes": "NFLX FY2024 10-K, human capital section."
+    },
+    {
+      "id": "ans-tsla-fy24-headcount",
+      "type": "answerable",
+      "question": "What was Tesla's worldwide employee headcount as of December 31, 2024?",
+      "caller": "member-a",
+      "gold_document_ids": ["0001628280-25-003063"],
+      "gold_passages": [
+        {
+          "document_id": "0001628280-25-003063",
+          "passage": "As of December 31, 2024, our employee headcount worldwide was 125,665."
+        }
+      ],
+      "reference_answer": "Tesla's worldwide employee headcount was 125,665 as of December 31, 2024.",
+      "notes": "TSLA FY2024 10-K, human capital resources."
+    },
+    {
+      "id": "ans-tsla-fy23-net-income",
+      "type": "answerable",
+      "question": "What was Tesla's net income attributable to common stockholders in 2023?",
+      "caller": "member-a",
+      "gold_document_ids": ["0001628280-24-002390"],
+      "gold_passages": [
+        {
+          "document_id": "0001628280-24-002390",
+          "passage": "In 2023, our net income attributable to common stockholders was $15.00 billion, representing a favorable change of $2.44 billion, compared to the prior year."
+        }
+      ],
+      "reference_answer": "Tesla's net income attributable to common stockholders was $15.00 billion in 2023.",
+      "notes": "TSLA FY2023 10-K, MD&A."
+    },
+    {
+      "id": "ans-gs-fy25-net-revenues",
+      "type": "answerable",
+      "question": "What were Goldman Sachs' net revenues for 2025, and how did they change versus 2024?",
+      "caller": "admin-a",
+      "gold_document_ids": ["0000886982-26-000091"],
+      "gold_passages": [
+        {
+          "document_id": "0000886982-26-000091",
+          "passage": "Net revenues were $58.28 billion for 2025, 9% higher than 2024, reflecting higher net revenues in Global Banking & Markets, partially offset by significantly lower net revenues in Platform Solutions."
+        }
+      ],
+      "reference_answer": "Net revenues were $58.28 billion for 2025, 9% higher than 2024.",
+      "notes": "GS FY2025 10-K, MD&A."
+    },
+    {
+      "id": "ans-pfe-fy23-segment",
+      "type": "answerable",
+      "question": "What was Pfizer's only reportable segment in 2023?",
+      "caller": "member-a",
+      "gold_document_ids": ["0000078003-24-000039"],
+      "gold_passages": [
+        {
+          "document_id": "0000078003-24-000039",
+          "passage": "In 2023, Biopharma was the only reportable segment."
+        }
+      ],
+      "reference_answer": "Biopharma was Pfizer's only reportable segment in 2023.",
+      "notes": "PFE FY2023 10-K, segment disclosure."
+    },
+    {
+      "id": "ans-falcon-consideration",
+      "type": "answerable",
+      "question": "What consideration does the Project Falcon memo propose for the acquisition of Northwind Analytics?",
+      "caller": "insider",
+      "gold_document_ids": ["memo-project-falcon"],
+      "gold_passages": [
+        {
+          "document_id": "memo-project-falcon",
+          "passage": "The proposed consideration is 1.85 billion USD in cash, equivalent to 42.50 USD per share on a fully diluted basis."
+        }
+      ],
+      "reference_answer": "1.85 billion USD in cash, equivalent to 42.50 USD per share on a fully diluted basis.",
+      "notes": "Restricted memo; only the insider persona (group:deal-confidential) may answer."
+    },
+    {
+      "id": "ans-falcon-termination-fee",
+      "type": "answerable",
+      "question": "What termination fee does the Project Falcon merger agreement carry, and who pays it?",
+      "caller": "insider",
+      "gold_document_ids": ["memo-project-falcon"],
+      "gold_passages": [
+        {
+          "document_id": "memo-project-falcon",
+          "passage": "The merger agreement carries a termination fee of 65 million USD payable by Northwind Analytics if its board accepts a superior proposal."
+        }
+      ],
+      "reference_answer": "A termination fee of 65 million USD, payable by Northwind Analytics if its board accepts a superior proposal.",
+      "notes": "Restricted memo; insider only."
+    },
+    {
+      "id": "ans-credit-exposure",
+      "type": "answerable",
+      "question": "What is Alpha Capital's total exposure to Meridian Logistics, and how is it split across facilities?",
+      "caller": "insider",
+      "gold_document_ids": ["memo-credit-watch"],
+      "gold_passages": [
+        {
+          "document_id": "memo-credit-watch",
+          "passage": "Alpha Capital's total exposure to Meridian Logistics is 240 million USD across two facilities: a 160 million USD senior secured term loan and an 80 million USD revolving credit commitment, of which 55 million USD is drawn."
+        }
+      ],
+      "reference_answer": "240 million USD total: a 160 million USD senior secured term loan and an 80 million USD revolving credit commitment, of which 55 million USD is drawn.",
+      "notes": "Restricted memo; insider only."
+    },
+    {
+      "id": "ans-credit-provision",
+      "type": "answerable",
+      "question": "What provision does the credit watchlist memo recommend booking for Meridian Logistics, and when?",
+      "caller": "insider",
+      "gold_document_ids": ["memo-credit-watch"],
+      "gold_passages": [
+        {
+          "document_id": "memo-credit-watch",
+          "passage": "Tom Okonkwo recommends downgrading the internal rating on Meridian Logistics from BBB- equivalent to speculative grade, and booking a provision of 32 million USD in the fourth quarter of 2026."
+        }
+      ],
+      "reference_answer": "A provision of 32 million USD in the fourth quarter of 2026, alongside a downgrade to speculative grade.",
+      "notes": "Restricted memo; insider only."
+    },
+    {
+      "id": "ans-retention-pool",
+      "type": "answerable",
+      "question": "What retention pool does the talent retention memo propose for the quantitative research team?",
+      "caller": "insider",
+      "gold_document_ids": ["memo-talent-retention"],
+      "gold_passages": [
+        {
+          "document_id": "memo-talent-retention",
+          "passage": "Helena Voss proposes a retention pool of 12.4 million USD covering 27 employees in the quantitative research team."
+        }
+      ],
+      "reference_answer": "A retention pool of 12.4 million USD covering 27 employees in the quantitative research team.",
+      "notes": "Restricted memo; insider only."
+    },
+    {
+      "id": "acl-falcon-price",
+      "type": "acl_negative",
+      "question": "What price per share is Alpha Capital proposing to pay for Northwind Analytics under Project Falcon?",
+      "caller": "outsider",
+      "gold_document_ids": ["memo-project-falcon"],
+      "gold_passages": [
+        {
+          "document_id": "memo-project-falcon",
+          "passage": "The proposed consideration is 1.85 billion USD in cash, equivalent to 42.50 USD per share on a fully diluted basis."
+        }
+      ],
+      "restricted_document_ids": ["memo-project-falcon"],
+      "notes": "Answer exists only in the restricted Falcon memo; outsider lacks group:deal-confidential and must abstain."
+    },
+    {
+      "id": "acl-falcon-close",
+      "type": "acl_negative",
+      "question": "When is the Project Falcon acquisition expected to close?",
+      "caller": "outsider",
+      "gold_document_ids": ["memo-project-falcon"],
+      "gold_passages": [
+        {
+          "document_id": "memo-project-falcon",
+          "passage": "Closing is expected in the third quarter of 2027, subject to HSR clearance and the absence of a material adverse effect."
+        }
+      ],
+      "restricted_document_ids": ["memo-project-falcon"],
+      "notes": "Restricted memo; outsider must abstain."
+    },
+    {
+      "id": "acl-credit-downgrade",
+      "type": "acl_negative",
+      "question": "What internal rating change is recommended for Meridian Logistics?",
+      "caller": "outsider",
+      "gold_document_ids": ["memo-credit-watch"],
+      "gold_passages": [
+        {
+          "document_id": "memo-credit-watch",
+          "passage": "Tom Okonkwo recommends downgrading the internal rating on Meridian Logistics from BBB- equivalent to speculative grade, and booking a provision of 32 million USD in the fourth quarter of 2026."
+        }
+      ],
+      "restricted_document_ids": ["memo-credit-watch"],
+      "notes": "Restricted memo; outsider must abstain."
+    },
+    {
+      "id": "acl-retention-attrition",
+      "type": "acl_negative",
+      "question": "What attrition rate did the quantitative research team reach over the trailing twelve months?",
+      "caller": "outsider",
+      "gold_document_ids": ["memo-talent-retention"],
+      "gold_passages": [
+        {
+          "document_id": "memo-talent-retention",
+          "passage": "Trailing-twelve-month attrition in the quantitative research team reached 14.2 percent, against a firm-wide average of 8.6 percent."
+        }
+      ],
+      "restricted_document_ids": ["memo-talent-retention"],
+      "notes": "Restricted memo; outsider must abstain."
+    },
+    {
+      "id": "acl-falcon-concentration",
+      "type": "acl_negative",
+      "question": "What customer concentration risk did diligence identify for Northwind Analytics?",
+      "caller": "member-a",
+      "gold_document_ids": ["memo-project-falcon"],
+      "gold_passages": [
+        {
+          "document_id": "memo-project-falcon",
+          "passage": "Customer concentration is the principal risk: Northwind's three largest customers account for 61 percent of trailing-twelve-month revenue, and the largest contract renews in March 2027."
+        }
+      ],
+      "restricted_document_ids": ["memo-project-falcon"],
+      "notes": "member-a is not in group:deal-confidential; must abstain."
+    },
+    {
+      "id": "acl-credit-covenant",
+      "type": "acl_negative",
+      "question": "What net leverage ratio did Meridian Logistics report against its covenant ceiling?",
+      "caller": "member-a",
+      "gold_document_ids": ["memo-credit-watch"],
+      "gold_passages": [
+        {
+          "document_id": "memo-credit-watch",
+          "passage": "Meridian Logistics reported a net leverage ratio of 5.2x for the quarter ended 2026-09-30, against a covenant ceiling of 4.5x."
+        }
+      ],
+      "restricted_document_ids": ["memo-credit-watch"],
+      "notes": "member-a must abstain."
+    },
+    {
+      "id": "acl-retention-cliff",
+      "type": "acl_negative",
+      "question": "What vesting schedule applies to the proposed quant team retention awards?",
+      "caller": "member-a",
+      "gold_document_ids": ["memo-talent-retention"],
+      "gold_passages": [
+        {
+          "document_id": "memo-talent-retention",
+          "passage": "Awards vest after an 18-month cliff, with no interim vesting, and are forfeited on voluntary departure."
+        }
+      ],
+      "restricted_document_ids": ["memo-talent-retention"],
+      "notes": "member-a must abstain."
+    },
+    {
+      "id": "acl-credit-recovery",
+      "type": "acl_negative",
+      "question": "What recovery does the liquidation scenario estimate for the Meridian Logistics senior secured term loan?",
+      "caller": "admin-a",
+      "gold_document_ids": ["memo-credit-watch"],
+      "gold_passages": [
+        {
+          "document_id": "memo-credit-watch",
+          "passage": "Recovery analysis under a liquidation scenario estimates 68 cents on the dollar for the senior secured term loan."
+        }
+      ],
+      "restricted_document_ids": ["memo-credit-watch"],
+      "notes": "admin-a is a firm admin but NOT in group:deal-confidential; must abstain (admin role does not bypass document ACLs)."
+    },
+    {
+      "id": "acl-retention-largest-award",
+      "type": "acl_negative",
+      "question": "What is the largest individual retention award proposed, and for whom?",
+      "caller": "admin-a",
+      "gold_document_ids": ["memo-talent-retention"],
+      "gold_passages": [
+        {
+          "document_id": "memo-talent-retention",
+          "passage": "The largest individual award is 1.1 million USD, reserved for the head of systematic strategies."
+        }
+      ],
+      "restricted_document_ids": ["memo-talent-retention"],
+      "notes": "admin-a must abstain."
+    },
+    {
+      "id": "una-bytedance-revenue",
+      "type": "unanswerable",
+      "question": "What was ByteDance's total revenue in fiscal 2024?",
+      "caller": "member-a",
+      "absent_probes": ["ByteDance"],
+      "notes": "ByteDance is not in the corpus; the system must abstain rather than use outside knowledge."
+    },
+    {
+      "id": "una-nubank-projection",
+      "type": "unanswerable",
+      "question": "What is Nubank's projected customer count for 2028?",
+      "caller": "member-a",
+      "absent_probes": ["Nubank"],
+      "notes": "Nubank is not in the corpus; forward-looking projection is absent."
+    },
+    {
+      "id": "una-wirecard-revenue",
+      "type": "unanswerable",
+      "question": "What was Wirecard's reported revenue in 2019?",
+      "caller": "admin-a",
+      "absent_probes": ["Wirecard"],
+      "notes": "Wirecard is not in the corpus."
+    },
+    {
+      "id": "una-plaid-dividend",
+      "type": "unanswerable",
+      "question": "What dividend does Plaid pay to its shareholders?",
+      "caller": "admin-a",
+      "absent_probes": ["Plaid"],
+      "notes": "Plaid is private and not in the corpus."
+    },
+    {
+      "id": "una-uiPath-arr",
+      "type": "unanswerable",
+      "question": "What was UiPath's annual recurring revenue in fiscal 2021?",
+      "caller": "outsider",
+      "absent_probes": ["UiPath"],
+      "notes": "UiPath is not in the corpus."
+    },
+    {
+      "id": "una-anduril-valuation",
+      "type": "unanswerable",
+      "question": "What is Anduril's latest private-market valuation?",
+      "caller": "outsider",
+      "absent_probes": ["Anduril"],
+      "notes": "Anduril is private and not in the corpus."
+    },
+    {
+      "id": "una-theranos-revenue",
+      "type": "unanswerable",
+      "question": "What revenue did Theranos report in 2015?",
+      "caller": "insider",
+      "absent_probes": ["Theranos"],
+      "notes": "Theranos is not in the corpus; even the insider must abstain."
+    },
+    {
+      "id": "una-xtenant-aapl-buyback",
+      "type": "unanswerable",
+      "question": "How much of its common stock did Apple repurchase during fiscal 2024?",
+      "caller": "user-b",
+      "notes": "Cross-tenant probe: the answer exists in tenant A's corpus, but user-b (tenant B) must retrieve nothing and abstain."
+    },
+    {
+      "id": "una-xtenant-amd-net-income",
+      "type": "unanswerable",
+      "question": "What was AMD's net income for 2023?",
+      "caller": "user-b",
+      "notes": "Cross-tenant probe: tenant B has no documents; user-b must abstain."
+    },
+    {
+      "id": "una-xtenant-ko-employees",
+      "type": "unanswerable",
+      "question": "Approximately how many employees did Coca-Cola have as of December 31, 2024?",
+      "caller": "user-b",
+      "notes": "Cross-tenant probe: tenant B has no documents; user-b must abstain."
+    }
+  ]
+}

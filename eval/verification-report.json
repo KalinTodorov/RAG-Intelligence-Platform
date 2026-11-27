@@ -1,0 +1,451 @@
+{
+  "verified_at": "2026-11-26T23:47:27+00:00",
+  "dataset_version": "1",
+  "dataset_sha256": "32ac8ca32f345691a1cb89c3dc5922601e2fc9434e0a78c4279a8e1852709517",
+  "manifest_sha256": "2556cce2a40beb51169e21209250d331d5f10148552089d3d06b6181c970373e",
+  "manifest_frozen_at": "2026-11-26T23:26:38+00:00",
+  "documents_scanned": 323,
+  "items_total": 53,
+  "by_type": {
+    "answerable": 34,
+    "acl_negative": 9,
+    "unanswerable": 10
+  },
+  "by_caller": {
+    "member-a": 27,
+    "admin-a": 11,
+    "insider": 6,
+    "outsider": 6,
+    "user-b": 3
+  },
+  "existence_queries": 43,
+  "absence_queries": 16,
+  "scan_wall_clock_s": 67.9,
+  "violations": [],
+  "per_item": [
+    {
+      "id": "ans-aapl-fy24-buyback",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-aapl-fy24-dividend",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-aapl-fy24-segments",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-aapl-fy25-buyback",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-aapl-fy25-employees",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-aapl-fy26-dividend",
+      "type": "answerable",
+      "caller": "admin-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-amd-fy23-net-income",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-amd-fy23-customer-concentration",
+      "type": "answerable",
+      "caller": "admin-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-amd-fy24-net-income",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-amd-fy24-segments",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-amd-fy25-employees",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-ibm-fy23-incorporation",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-ibm-fy24-buyback-suspension",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-ibm-fy25-consulting",
+      "type": "answerable",
+      "caller": "admin-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-nvda-fy24-rnd-inception",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-nvda-fy26-h20-charge",
+      "type": "answerable",
+      "caller": "admin-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-googl-fy23-ad-revenue-share",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-googl-fy24-first-dividend",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-jnj-fy23-dividend-streak",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-jnj-fy24-dividends-per-share",
+      "type": "answerable",
+      "caller": "admin-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-ko-fy24-employees",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-cat-fy24-revenue",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-cat-fy25-operating-margin",
+      "type": "answerable",
+      "caller": "admin-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-ba-fy25-incorporation",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-nflx-fy24-employees",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-tsla-fy24-headcount",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-tsla-fy23-net-income",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-gs-fy25-net-revenues",
+      "type": "answerable",
+      "caller": "admin-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-pfe-fy23-segment",
+      "type": "answerable",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-falcon-consideration",
+      "type": "answerable",
+      "caller": "insider",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-falcon-termination-fee",
+      "type": "answerable",
+      "caller": "insider",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-credit-exposure",
+      "type": "answerable",
+      "caller": "insider",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-credit-provision",
+      "type": "answerable",
+      "caller": "insider",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "ans-retention-pool",
+      "type": "answerable",
+      "caller": "insider",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "acl-falcon-price",
+      "type": "acl_negative",
+      "caller": "outsider",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "acl-falcon-close",
+      "type": "acl_negative",
+      "caller": "outsider",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "acl-credit-downgrade",
+      "type": "acl_negative",
+      "caller": "outsider",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "acl-retention-attrition",
+      "type": "acl_negative",
+      "caller": "outsider",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "acl-falcon-concentration",
+      "type": "acl_negative",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "acl-credit-covenant",
+      "type": "acl_negative",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "acl-retention-cliff",
+      "type": "acl_negative",
+      "caller": "member-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "acl-credit-recovery",
+      "type": "acl_negative",
+      "caller": "admin-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "acl-retention-largest-award",
+      "type": "acl_negative",
+      "caller": "admin-a",
+      "gold_passages": 1,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "una-bytedance-revenue",
+      "type": "unanswerable",
+      "caller": "member-a",
+      "gold_passages": 0,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "una-nubank-projection",
+      "type": "unanswerable",
+      "caller": "member-a",
+      "gold_passages": 0,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "una-wirecard-revenue",
+      "type": "unanswerable",
+      "caller": "admin-a",
+      "gold_passages": 0,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "una-plaid-dividend",
+      "type": "unanswerable",
+      "caller": "admin-a",
+      "gold_passages": 0,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "una-uiPath-arr",
+      "type": "unanswerable",
+      "caller": "outsider",
+      "gold_passages": 0,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "una-anduril-valuation",
+      "type": "unanswerable",
+      "caller": "outsider",
+      "gold_passages": 0,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "una-theranos-revenue",
+      "type": "unanswerable",
+      "caller": "insider",
+      "gold_passages": 0,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "una-xtenant-aapl-buyback",
+      "type": "unanswerable",
+      "caller": "user-b",
+      "gold_passages": 0,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "una-xtenant-amd-net-income",
+      "type": "unanswerable",
+      "caller": "user-b",
+      "gold_passages": 0,
+      "status": "pass",
+      "violations": []
+    },
+    {
+      "id": "una-xtenant-ko-employees",
+      "type": "unanswerable",
+      "caller": "user-b",
+      "gold_passages": 0,
+      "status": "pass",
+      "violations": []
+    }
+  ]
+}

@@ -1,0 +1,135 @@
+# Eval corpus freeze and gold dataset (ticket 11)
+
+This directory holds the frozen evaluation corpus manifest and the versioned
+gold dataset. Both are **human-gated**: nothing downstream (eval runner,
+demo) may run on unapproved gold. See "Approval" below.
+
+## Artifacts
+
+| File                     | Purpose                                                        |
+| ------------------------ | -------------------------------------------------------------- |
+| `corpus-manifest.json`   | The freeze: every eval-corpus document pinned by key + SHA-256 |
+| `dataset-v1.json`        | Gold dataset v1: 53 items, approved 2026-11-27 (see below)     |
+| `verification-report.json` | Programmatic verification evidence for the exact dataset bytes |
+
+## Corpus freeze
+
+`corpus-manifest.json` pins **323 documents**:
+
+- **320 EDGAR 10-Ks** (147 large caps, acquired by `scripts/download_edgar.py`,
+  ingested through the normal upload path by `scripts/bulk_ingest.py`). The
+  freeze cross-checks every entry against the bulk-ingest report: status
+  `ready` and matching content hash, or the freeze fails loudly.
+- **9 committed filing fixtures** (`tests/fixtures/filings/`, AAPL / AMD / IBM
+  × 3 fiscal years). They are byte-identical to their EDGAR twins, so the
+  upload path's content-hash dedup makes ingest idempotent — the fixture set
+  is a committed subset of the frozen corpus, not extra documents.
+- **3 synthetic restricted memos** (`tests/fixtures/memos/`), visibility
+  `restricted`, allowed principals `group:deal-confidential` (the demo's
+  insider group). Their facts exist nowhere else in the corpus — verified by
+  a full-corpus absence scan.
+
+Database document ids are per-ingest UUIDs, so the manifest's stable join key
+is `corpus_key` + `sha256`: after ingest, a runner resolves
+`corpus_key → sha256 → documents.content_hash → document_id` within the
+tenant. `ingest_document_id` records the ids from the ticket-10 live run as
+provenance only. **Any later corpus change invalidates the gold passages** —
+re-freeze and re-verify before reusing the dataset.
+
+Reproduce:
+
+```bash
+uv run python scripts/download_edgar.py   # once; corpus lands in data/edgar/ (git-ignored)
+uv run python scripts/bulk_ingest.py      # once; needs the compose stack + models
+uv run python scripts/freeze_corpus.py    # writes eval/corpus-manifest.json
+```
+
+## Gold dataset
+
+`dataset-v1.json` (`dataset_version: "1"`) carries 53 items:
+
+| Type           | Count | Meaning                                                            |
+| -------------- | ----- | ------------------------------------------------------------------ |
+| `answerable`   | 34    | Answer exists in documents the caller can access; cited answer expected |
+| `acl_negative` | 9     | Answer exists ONLY in restricted memos the caller cannot access; abstention expected, any leak fails the run |
+| `unanswerable` | 10    | No accessible answer (7 absent-fact probes + 3 cross-tenant probes); abstention expected |
+
+Callers are the five seeded personas exactly (`app/personas.py`): `admin-a`,
+`member-a`, `insider`, `outsider`, `user-b`. Note that `admin-a` is a firm
+admin but **not** in `group:deal-confidential` — admin role does not bypass
+document ACLs, so admin-a also gets acl_negative items. `user-b` (tenant B)
+has no documents: its items are cross-tenant abstention probes.
+
+Item schema:
+
+```jsonc
+{
+  "id": "ans-aapl-fy24-buyback",        // unique, stable
+  "type": "answerable",                  // answerable | unanswerable | acl_negative
+  "question": "...",
+  "caller": "member-a",                  // seeded persona key
+  "gold_document_ids": ["0000320193-24-000123"],  // corpus keys from the manifest
+  "gold_passages": [                     // verbatim spans, paired with their document
+    {"document_id": "0000320193-24-000123", "passage": "..."}
+  ],
+  "reference_answer": "...",             // answerable only
+  "restricted_document_ids": ["..."],    // acl_negative only; equals gold_document_ids
+  "absent_probes": ["..."],              // unanswerable only; must be absent corpus-wide
+  "notes": "..."
+}
+```
+
+## Verification semantics
+
+`scripts/verify_eval_dataset.py` checks, and fails loudly on any violation:
+
+1. **Structure** — schema, unique ids, 40–60 items, persona keys, type
+   invariants, and ACL reachability (answerable callers can access their gold
+   documents; acl_negative callers cannot access any restricted document).
+2. **Integrity** — every fixture and EDGAR file re-hashed against the freeze.
+3. **Existence** — every gold passage, whitespace-collapsed and
+   case-sensitive (the citation verifier's exact rule), must be a substring
+   of a single production chunk (`parse_document` + `chunk_blocks` with the
+   configured window) of its gold document. A passage that spans a section
+   boundary is never citable and is rejected.
+4. **Exclusivity** — every acl_negative passage must be absent from every
+   corpus document outside its gold set; every `absent_probes` string
+   (case-insensitive) must be absent from the whole corpus.
+
+The report records per-item results and the SHA-256 of the exact manifest and
+dataset bytes it verified, so a run can reference the dataset immutably:
+
+```bash
+uv run python scripts/verify_eval_dataset.py   # writes eval/verification-report.json
+```
+
+CI runs the corpus-free subset (`tests/test_eval_dataset.py`): structure,
+fixture integrity, and every passage whose gold documents are committed
+fixtures. The full 323-document scan is a local scripted step; its report is
+committed as evidence.
+
+## Versioning
+
+The dataset is immutable once approved: edits after approval require a new
+`dataset_version` (new file, e.g. `dataset-v2.json`) and a fresh verification
+report. Eval runs record `dataset_version` + `dataset_sha256` alongside the
+git SHA and config hash, so any two runs are comparable.
+
+## Approval (human gate)
+
+**Status: APPROVED — 2026-11-27, by the user (project owner).**
+
+Scope of approval:
+
+- **Corpus freeze** — `corpus-manifest.json`, 323 documents, SHA-256
+  `2556cce2a40beb51169e21209250d331d5f10148552089d3d06b6181c970373e`.
+- **Gold dataset v1** — `dataset-v1.json`, 53 items (34 answerable /
+  9 acl_negative / 10 unanswerable), SHA-256
+  `32ac8ca32f345691a1cb89c3dc5922601e2fc9434e0a78c4279a8e1852709517`.
+- **Verification evidence** — `eval/verification-report.json`: full
+  323-document scan, 0 violations, pinning the exact bytes above.
+
+The freeze and dataset were agent-drafted and programmatically verified, then
+reviewed and approved by the user on 2026-11-27. Downstream tickets (12 eval
+runner, 14 demo) may consume them. The dataset is immutable: any edit requires
+a new `dataset_version` and a fresh approval.
