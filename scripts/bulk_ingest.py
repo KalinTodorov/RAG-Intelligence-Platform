@@ -8,6 +8,18 @@ non-200, or exceeds --max-probe-latency-ms. The report JSON pairs every
 document id with its manifest content hash (the freeze ticket's input) and
 records wall-clock cost, so the bulk claim is honest about this hardware.
 
+Ticket 16 (AC-1 re-verification) adds the QUERY-PATH probe: a concurrent
+POST /v1/query loop (--probe-question, an approved dataset item) runs through
+the whole ingestion, judged against its own --max-query-latency-ms budget —
+a real query embeds, retrieves, generates, and verifies, so the cheap
+endpoints' 5 s budget would misclassify every healthy query as blocked.
+Per-upload latencies are recorded too (the NFR-5 upload baseline).
+
+Dedup note: re-uploading already-ready content reuses the document WITHOUT
+re-ingesting, so a responsiveness proof needs genuinely new documents — run
+against a fresh stack (docker-compose.ac1.yml: disposable isolated project,
+shared Ollama, alternate ports) or a fresh database.
+
 Prerequisites: docker compose up (healthy), identity setup, models pulled,
 corpus downloaded (scripts/download_edgar.py). Usage:
 
@@ -27,10 +39,27 @@ from typing import Any
 import httpx
 import jwt
 
-from app.edgar import ManifestEntry, parse_manifest, probe_stats
+from app.edgar import (
+    ManifestEntry,
+    latency_summary,
+    parse_manifest,
+    probe_stats,
+    query_outcomes,
+)
 from app.personas import PERSONAS, persona_claims
 
 TERMINAL = frozenset({"ready", "failed"})
+
+# The approved dataset item ans-aapl-fy24-segments (caller member-a): its gold
+# document is a committed fixture, so the probe question is answerable from
+# the first fixture ingest and stays grounded as the EDGAR corpus grows.
+DEFAULT_PROBE_QUESTION = (
+    "What are Apple's reportable segments according to its fiscal 2024 Form 10-K?"
+)
+# Provisional query budget ~1.6x the measured idle query p95 (12.48 s, the
+# ticket-15 reranker-off run). The NFR-5 target is defined AFTER this run's
+# measurements; the budget only classifies probes during the run.
+DEFAULT_MAX_QUERY_LATENCY_MS = 20_000.0
 
 
 def parse_args() -> argparse.Namespace:
@@ -41,6 +70,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--upload-concurrency", type=int, default=8)
     parser.add_argument("--probe-interval", type=float, default=0.5)
     parser.add_argument("--max-probe-latency-ms", type=float, default=5000.0)
+    parser.add_argument("--probe-question", default=DEFAULT_PROBE_QUESTION)
+    parser.add_argument("--max-query-latency-ms", type=float, default=DEFAULT_MAX_QUERY_LATENCY_MS)
+    parser.add_argument("--query-probe-interval", type=float, default=1.0)
     parser.add_argument("--job-timeout", type=float, default=7200.0)
     parser.add_argument("--report", type=Path, default=Path("data/edgar/bulk-ingest-report.json"))
     return parser.parse_args()
@@ -105,6 +137,71 @@ class Probe:
         self._stop.set()
 
 
+class QueryProbe:
+    """POST /v1/query DURING ingestion — the AC-1 query-path probe (ticket 16).
+
+    Runs as its own task so the cheap probes keep their sampling density: one
+    query in flight at a time, sequentially, each recorded with latency and
+    outcome (answered / abstained are both healthy; the abstained flag and
+    citation count come from the response body). The per-request timeout sits
+    above the latency budget so the BUDGET classifies a slow query, not the
+    transport.
+    """
+
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        question: str,
+        budget_ms: float,
+        interval: float,
+    ) -> None:
+        self._client = client
+        self._headers = headers
+        self._question = question
+        self._timeout_s = budget_ms / 1000.0 + 10.0
+        self._interval = interval
+        self.records: list[dict[str, Any]] = []
+        self._stop = asyncio.Event()
+
+    async def run(self) -> None:
+        while not self._stop.is_set():
+            started = time.monotonic()
+            status: int | None = None
+            error: str | None = None
+            abstained: bool | None = None
+            citations: int | None = None
+            try:
+                response = await self._client.post(
+                    "/v1/query",
+                    headers=self._headers,
+                    json={"question": self._question},
+                    timeout=self._timeout_s,
+                )
+                status = response.status_code
+                if status == 200:
+                    body = response.json()
+                    abstained = body["abstained"]
+                    citations = len(body["citations"])
+            except httpx.HTTPError as exc:
+                error = type(exc).__name__
+            self.records.append(
+                {
+                    "endpoint": "query",
+                    "ms": round((time.monotonic() - started) * 1000, 1),
+                    "status": status,
+                    "error": error,
+                    "abstained": abstained,
+                    "citations": citations,
+                }
+            )
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._stop.wait(), timeout=self._interval)
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
 async def main() -> None:
     args = parse_args()
     if not args.manifest.exists():
@@ -119,9 +216,17 @@ async def main() -> None:
     upload_sem = asyncio.Semaphore(args.upload_concurrency)
     probe_client = httpx.AsyncClient(base_url=args.api, timeout=10.0)
     probe = Probe(probe_client, headers, args.probe_interval)
+    query_probe = QueryProbe(
+        probe_client,
+        headers,
+        args.probe_question,
+        args.max_query_latency_ms,
+        args.query_probe_interval,
+    )
 
     async with httpx.AsyncClient(base_url=args.api, timeout=120.0) as client:
         probe_task = asyncio.create_task(probe.run())
+        query_probe_task = asyncio.create_task(query_probe.run())
         started = time.monotonic()
         started_at = datetime.now(UTC)
 
@@ -137,12 +242,14 @@ async def main() -> None:
                     "size_bytes": entry.size_bytes,
                 }
                 try:
+                    upload_started = time.monotonic()
                     response = await client.post(
                         "/v1/documents",
                         headers=headers,
                         files={"file": (Path(entry.filename).name, content)},
                         data={"title": f"{entry.ticker} {entry.form} {entry.filed}"},
                     )
+                    record["upload_ms"] = round((time.monotonic() - upload_started) * 1000, 1)
                     if response.status_code == 202:
                         body = response.json()
                         record.update(
@@ -204,14 +311,23 @@ async def main() -> None:
             record["status"] = "timeout"
             record["error"] = f"job {job_id} not terminal within {args.job_timeout} s"
         probe.stop()
+        query_probe.stop()
         await probe_task
+        await query_probe_task
         finished = time.monotonic()
     await probe_client.aclose()
 
     counts: dict[str, int] = {}
     for record in results.values():
         counts[record["status"]] = counts.get(record["status"], 0) + 1
-    stats = probe_stats(probe.records, args.max_probe_latency_ms)
+    probe_records = probe.records + query_probe.records
+    stats = probe_stats(
+        probe_records, args.max_probe_latency_ms, query_max_latency_ms=args.max_query_latency_ms
+    )
+    outcomes = query_outcomes(query_probe.records)
+    upload_latencies = [
+        r["upload_ms"] for r in results.values() if "job_id" in r and "upload_ms" in r
+    ]
     report = {
         "api": args.api,
         "persona": args.persona,
@@ -220,8 +336,12 @@ async def main() -> None:
         "status_counts": counts,
         "wall_clock_s": round(finished - started, 1),
         "upload_phase_s": round(uploads_done - started, 1),
+        "upload": latency_summary(upload_latencies),
         "probe": stats,
+        "probe_question": args.probe_question,
+        "query_outcomes": outcomes,
         "max_probe_latency_ms": args.max_probe_latency_ms,
+        "max_query_latency_ms": args.max_query_latency_ms,
         "documents": [results[e.accession] for e in entries],
     }
     args.report.parent.mkdir(parents=True, exist_ok=True)
@@ -235,6 +355,13 @@ async def main() -> None:
             f"p50={endpoint_stats['p50_ms']} ms p95={endpoint_stats['p95_ms']} ms "
             f"max={endpoint_stats['max_ms']} ms"
         )
+    print(f"query outcomes: {outcomes}")
+    upload_summary = report["upload"]
+    print(
+        f"upload latency (accepted): n={upload_summary['count']} "
+        f"p50={upload_summary['p50_ms']} ms p95={upload_summary['p95_ms']} ms "
+        f"max={upload_summary['max_ms']} ms"
+    )
     print(f"report: {args.report}")
     failures = [r for r in results.values() if r["status"] != "ready"]
     for record in failures[:10]:
@@ -244,7 +371,10 @@ async def main() -> None:
             f"error: {len(failures)} documents not ready, "
             f"{stats['blocked_total']} blocked probe requests"
         )
-    print(f"\nOK — all {len(entries)} documents ready; API never blocked during ingestion")
+    print(
+        f"\nOK — all {len(entries)} documents ready; API never blocked during ingestion "
+        f"(healthz/list/jobs AND the query path)"
+    )
 
 
 if __name__ == "__main__":

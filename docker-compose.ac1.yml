@@ -1,0 +1,37 @@
+# AC-1 bulk-ingestion proof stack (ticket 16): a DISPOSABLE isolated compose
+# project with fresh volumes, so 320 documents genuinely ingest through the
+# normal upload path. (Upload dedup reuses already-ready documents WITHOUT
+# re-ingesting, so a responsiveness proof against the main stack's populated
+# database would measure an idle API.) The main stack — frozen corpus, eval
+# evidence, Langfuse runs — stays untouched.
+#
+# Shares the main stack's Ollama via the host-published port (models already
+# resident; no second GPU reservation, no second model download) and runs
+# WITHOUT Langfuse: AC-1 measures API responsiveness during ingestion, not
+# tracing. Start only the app services, with alternate host ports so the two
+# projects coexist (cmd.exe):
+#
+#   set "API_PORT=8001" && set "POSTGRES_PORT=5433" && set "REDIS_PORT=6380" && set "S3_PORT=8334" && docker compose -p rag-ac1 -f docker-compose.yml -f docker-compose.ac1.yml up -d --build migrate api worker postgres redis seaweedfs
+#
+# Then seed + ingest fixtures + run the bulk proof against :8001 (see
+# eval/README.md "AC-1 re-verification"). Tear down afterwards — -v removes
+# the disposable volumes:
+#
+#   docker compose -p rag-ac1 -f docker-compose.yml -f docker-compose.ac1.yml down -v
+
+services:
+  api:
+    environment:
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      LANGFUSE_ENABLED: "false"
+  worker:
+    environment:
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      LANGFUSE_ENABLED: "false"
+    # The base file waits for ollama-init; this stack has no Ollama of its
+    # own (it uses the main stack's), so depend only on queue + migrations.
+    depends_on: !override
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully

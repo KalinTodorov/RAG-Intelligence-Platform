@@ -17,9 +17,11 @@ from app.edgar import (
     interleave_filings,
     is_blocked,
     latency_percentile,
+    latency_summary,
     needs_download,
     parse_manifest,
     probe_stats,
+    query_outcomes,
     select_filings,
     ticker_cik_map,
 )
@@ -275,3 +277,63 @@ def test_probe_stats_on_empty_records() -> None:
     assert stats["blocked_total"] == 0
     assert stats["by_endpoint"]["healthz"]["count"] == 0
     assert stats["by_endpoint"]["healthz"]["p95_ms"] is None
+
+
+def test_latency_summary_percentiles_and_empty() -> None:
+    assert latency_summary([300.0, 100.0, 200.0]) == {
+        "count": 3,
+        "min_ms": 100.0,
+        "p50_ms": 200.0,
+        "p95_ms": 200.0,  # nearest-rank: int(0.95 * (n - 1)) = 1 for n=3
+        "max_ms": 300.0,
+    }
+    assert latency_summary([]) == {
+        "count": 0,
+        "min_ms": None,
+        "p50_ms": None,
+        "p95_ms": None,
+        "max_ms": None,
+    }
+
+
+def test_probe_stats_gives_the_query_endpoint_its_own_budget() -> None:
+    # A real query takes seconds (generation); the cheap-endpoint 5 s budget
+    # would classify every healthy query as blocked. Ticket 16: the query
+    # probe is judged against the NFR-5 query budget instead.
+    records = [
+        {"endpoint": "query", "error": None, "status": 200, "ms": 12_000.0},
+        {"endpoint": "query", "error": None, "status": 200, "ms": 20_000.1},  # over budget
+        {"endpoint": "query", "error": "ReadTimeout", "status": None, "ms": 30_000.0},
+        {"endpoint": "list", "error": None, "status": 200, "ms": 6000.0},  # over 5 s
+    ]
+    stats = probe_stats(records, 5000.0, query_max_latency_ms=20_000.0)
+    assert stats["by_endpoint"]["query"] == {
+        "count": 3,
+        "blocked": 2,
+        "min_ms": 12_000.0,
+        "p50_ms": 20_000.1,
+        "p95_ms": 20_000.1,  # nearest-rank: int(0.95 * (n - 1)) = 1 for n=3
+        "max_ms": 30_000.0,
+    }
+    assert stats["by_endpoint"]["list"]["blocked"] == 1
+    assert stats["blocked_total"] == 3
+
+
+def test_probe_stats_query_budget_defaults_to_the_common_budget() -> None:
+    records = [{"endpoint": "query", "error": None, "status": 200, "ms": 6000.0}]
+    stats = probe_stats(records, 5000.0)
+    assert stats["by_endpoint"]["query"]["blocked"] == 1
+    assert stats["blocked_total"] == 1
+
+
+def test_query_outcomes_counts_answered_abstained_failed() -> None:
+    records = [
+        {"endpoint": "query", "error": None, "status": 200, "abstained": False},
+        {"endpoint": "query", "error": None, "status": 200, "abstained": False},
+        {"endpoint": "query", "error": None, "status": 200, "abstained": True},
+        {"endpoint": "query", "error": "ReadTimeout", "status": None, "abstained": None},
+        {"endpoint": "query", "error": None, "status": 503, "abstained": None},
+        {"endpoint": "healthz", "error": None, "status": 200},
+    ]
+    assert query_outcomes(records) == {"answered": 2, "abstained": 1, "failed": 2}
+    assert query_outcomes([]) == {"answered": 0, "abstained": 0, "failed": 0}

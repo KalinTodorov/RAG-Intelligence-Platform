@@ -341,21 +341,68 @@ def is_blocked(record: dict[str, Any], max_latency_ms: float) -> bool:
     return record["error"] is not None or record["status"] != 200 or record["ms"] > max_latency_ms
 
 
-def probe_stats(records: list[dict[str, Any]], max_latency_ms: float) -> dict[str, Any]:
-    """Per-endpoint probe summary for the bulk-ingestion report."""
+def latency_summary(values: list[float]) -> dict[str, Any]:
+    """count/min/p50/p95/max (nearest-rank percentiles); None when empty.
+
+    Shared by the probe report and the NFR-5 upload-latency baseline.
+    """
+    if not values:
+        return {"count": 0, "min_ms": None, "p50_ms": None, "p95_ms": None, "max_ms": None}
+    return {
+        "count": len(values),
+        "min_ms": min(values),
+        "p50_ms": latency_percentile(values, 0.50),
+        "p95_ms": latency_percentile(values, 0.95),
+        "max_ms": max(values),
+    }
+
+
+def probe_stats(
+    records: list[dict[str, Any]],
+    max_latency_ms: float,
+    *,
+    query_max_latency_ms: float | None = None,
+) -> dict[str, Any]:
+    """Per-endpoint probe summary for the bulk-ingestion report.
+
+    The query probe (ticket 16, AC-1 through the query path) gets its own
+    budget: a real query runs embed + retrieve + generate + verify and takes
+    seconds, so the cheap-endpoint budget would classify every healthy query
+    as blocked. Without an explicit query budget the common one applies.
+    """
+    budgets = {
+        "healthz": max_latency_ms,
+        "list": max_latency_ms,
+        "jobs": max_latency_ms,
+        "query": query_max_latency_ms if query_max_latency_ms is not None else max_latency_ms,
+    }
     by_endpoint: dict[str, Any] = {}
     blocked_total = 0
-    for endpoint in ("healthz", "list", "jobs"):
+    for endpoint, budget in budgets.items():
         hits = [r for r in records if r["endpoint"] == endpoint]
         latencies = [r["ms"] for r in hits]
-        blocked = sum(1 for r in hits if is_blocked(r, max_latency_ms))
+        blocked = sum(1 for r in hits if is_blocked(r, budget))
         blocked_total += blocked
-        by_endpoint[endpoint] = {
-            "count": len(hits),
-            "blocked": blocked,
-            "min_ms": min(latencies) if latencies else None,
-            "p50_ms": latency_percentile(latencies, 0.50) if latencies else None,
-            "p95_ms": latency_percentile(latencies, 0.95) if latencies else None,
-            "max_ms": max(latencies) if latencies else None,
-        }
+        by_endpoint[endpoint] = {**latency_summary(latencies), "blocked": blocked}
     return {"by_endpoint": by_endpoint, "blocked_total": blocked_total}
+
+
+def query_outcomes(records: list[dict[str, Any]]) -> dict[str, int]:
+    """Query-probe outcomes: answered / abstained / failed.
+
+    Both answered and abstained are healthy query-path outcomes (abstention
+    is a first-class response, not an error); failed covers transport errors,
+    non-200s, and a 200 whose body carried no readable abstained flag.
+    """
+    counts = {"answered": 0, "abstained": 0, "failed": 0}
+    for record in records:
+        if record["endpoint"] != "query":
+            continue
+        healthy = record["error"] is None and record["status"] == 200
+        if healthy and record.get("abstained") is False:
+            counts["answered"] += 1
+        elif healthy and record.get("abstained") is True:
+            counts["abstained"] += 1
+        else:
+            counts["failed"] += 1
+    return counts
