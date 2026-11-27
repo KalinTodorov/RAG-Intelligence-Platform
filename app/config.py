@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     embed_model: str = "nomic-embed-text"
     llm_model: str = "qwen2.5:7b-instruct"
+    # The faithfulness judge (ticket 13): same local 7B by default, but a
+    # separate knob — judge model + rubric version ride in the run config hash.
+    judge_model: str = "qwen2.5:7b-instruct"
     # "fake" swaps in the deterministic offline providers (tests, CI, eval
     # smoke, GPU-less demo); "ollama" is the real local model stack.
     provider_mode: Literal["ollama", "fake"] = "ollama"

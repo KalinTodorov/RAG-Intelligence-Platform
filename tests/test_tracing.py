@@ -233,11 +233,16 @@ async def test_trace_output_carries_retrieved_document_ids(
     assert isinstance(retrieved, list) and retrieved
     cited_docs = {c["document_id"] for c in answered_body["citations"]}
     assert cited_docs <= set(retrieved)
+    # Ticket 13: the judge's context join — top-k chunk ids, ids only (AC-9).
+    chunk_ids = output["retrieved_chunk_ids"]
+    assert isinstance(chunk_ids, list) and chunk_ids
+    assert {c["chunk_id"] for c in answered_body["citations"]} <= set(chunk_ids)
 
     abstained_body = abstained.json()
     assert abstained_body["abstained"] is True
     abstained_output = final_trace_output(recorder, abstained_body["trace_id"])
     assert isinstance(abstained_output["retrieved_document_ids"], list)
+    assert isinstance(abstained_output["retrieved_chunk_ids"], list)
 
 
 async def test_no_sources_abstention_records_empty_retrieval(
@@ -255,6 +260,7 @@ async def test_no_sources_abstention_records_empty_retrieval(
     assert body["abstained"] is True
     output = final_trace_output(recorder, body["trace_id"])
     assert output["retrieved_document_ids"] == []
+    assert output["retrieved_chunk_ids"] == []
 
 
 async def test_query_unaffected_when_langfuse_is_down(

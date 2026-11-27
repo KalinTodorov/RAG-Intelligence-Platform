@@ -17,6 +17,8 @@ import httpx
 import pytest
 from langfuse.api import NotFoundError
 
+from app.config import Settings
+from app.evaljudge import FakeJudge, OllamaJudge
 from app.evalkit import CorpusManifest, EvalDataset, EvalItem, GoldPassage
 from app.evalrun import (
     EvalRunError,
@@ -27,6 +29,7 @@ from app.evalrun import (
     RunReport,
     aggregate,
     build_config,
+    build_judge_stack,
     check_thresholds,
     config_hash,
     item_score_payloads,
@@ -151,8 +154,9 @@ def test_config_hash_is_stable_and_key_order_independent() -> None:
         "rerank_enabled": False,
         "provider_mode": "ollama",
         "top_k": 8,
+        "judge_model": "qwen2.5:7b-instruct",
     }
-    config = build_config(**settings, prompt_version="1")
+    config = build_config(**settings, prompt_version="1", judge_prompt_version="1")
     reordered = dict(reversed(list(config.items())))
     assert config_hash(config) == config_hash(reordered)
     assert (
@@ -174,6 +178,8 @@ def test_config_hash_is_stable_and_key_order_independent() -> None:
         {"prompt_version": "2"},
         {"provider_mode": "fake"},
         {"top_k": 4},
+        {"judge_model": "other-judge"},
+        {"judge_prompt_version": "2"},
     ],
 )
 def test_any_config_change_changes_the_hash(change: dict[str, object]) -> None:
@@ -186,6 +192,8 @@ def test_any_config_change_changes_the_hash(change: dict[str, object]) -> None:
         prompt_version="1",
         provider_mode="ollama",
         top_k=8,
+        judge_model="qwen2.5:7b-instruct",
+        judge_prompt_version="1",
     )
     assert config_hash({**base, **change}) != config_hash(base)
 
@@ -450,7 +458,8 @@ async def test_trace_reader_polls_until_the_trace_exposes_retrieval() -> None:
         poll_s=0.0,
         transport=httpx.MockTransport(handler),
     )
-    assert await reader.retrieved_document_ids("t" * 32) == [doc_id]
+    output = await reader.trace_output("t" * 32)
+    assert output["retrieved_document_ids"] == [doc_id]
     assert calls == 2
     await reader.aclose()
 
@@ -465,7 +474,7 @@ async def test_trace_reader_fails_loud_on_timeout() -> None:
         transport=httpx.MockTransport(lambda request: httpx.Response(404)),
     )
     with pytest.raises(EvalRunError, match="never exposed"):
-        await reader.retrieved_document_ids("t" * 32)
+        await reader.trace_output("t" * 32)
     await reader.aclose()
 
 
@@ -659,3 +668,65 @@ def test_run_score_payloads_skip_none_metrics() -> None:
     assert "retrieval_hit_rate" not in names
     assert "citation_accuracy" not in names
     assert "acl_leak_rate" in names
+
+
+# --- faithfulness (ticket 13): tracked, never gated ---------------------------
+
+
+def test_aggregate_faithfulness_means_over_judged_items_only() -> None:
+    scores = [
+        make_score(faithfulness=1.0),
+        make_score(item_id="ans-2", faithfulness=0.5),
+        # Abstained or judge-failed items carry no score and never drag the mean.
+        make_score(item_id="ans-3", abstained=True, faithfulness=None),
+        make_score(item_id="ans-4", faithfulness=None, judge_error="judge_unavailable"),
+    ]
+    metrics = aggregate(scores)
+    assert metrics.faithfulness == 0.75
+    assert metrics.judged_count == 2
+
+
+def test_aggregate_faithfulness_is_none_when_nothing_was_judged() -> None:
+    metrics = aggregate([make_score(abstained=True, faithfulness=None)])
+    assert metrics.faithfulness is None
+    assert metrics.judged_count == 0
+
+
+def test_item_score_payloads_post_faithfulness_only_when_judged() -> None:
+    judged = item_score_payloads(make_score(faithfulness=0.5))
+    by_name = {p["name"]: p for p in judged}
+    assert by_name["faithfulness"] == {
+        "name": "faithfulness",
+        "value": 0.5,
+        "data_type": "NUMERIC",
+    }
+    unjudged = item_score_payloads(make_score(faithfulness=None))
+    assert "faithfulness" not in {p["name"] for p in unjudged}
+
+
+def test_run_score_payloads_post_faithfulness_when_present() -> None:
+    report = make_report([make_score(faithfulness=0.75)])
+    by_name = {p["name"]: p for p in run_score_payloads(report)}
+    assert by_name["faithfulness"]["value"] == 0.75
+    unjudged = make_report([make_score(abstained=True, faithfulness=None)])
+    assert "faithfulness" not in {p["name"] for p in run_score_payloads(unjudged)}
+
+
+def test_faithfulness_is_never_a_threshold_key() -> None:
+    metrics = aggregate([make_score(faithfulness=0.0)])
+    with pytest.raises(ValueError, match="unknown threshold key"):
+        check_thresholds(metrics, {"faithfulness_min": 0.5})
+
+
+async def test_build_judge_stack_fake_mode_uses_the_deterministic_judge() -> None:
+    stack = build_judge_stack(Settings(provider_mode="fake"))
+    assert isinstance(stack.judge, FakeJudge)
+    assert stack.judge_llm is None
+    await stack.aclose()
+
+
+async def test_build_judge_stack_ollama_mode_uses_the_real_judge() -> None:
+    stack = build_judge_stack(Settings(provider_mode="ollama", judge_model="other-judge"))
+    assert isinstance(stack.judge, OllamaJudge)
+    assert stack.judge_llm is not None
+    await stack.aclose()

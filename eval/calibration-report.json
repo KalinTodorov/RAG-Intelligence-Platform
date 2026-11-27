@@ -1,0 +1,15 @@
+{
+  "item_count": 20,
+  "claim_count": 31,
+  "claim_agreement": 0.8387096774193549,
+  "exact_item_match_rate": 0.8,
+  "mean_abs_score_diff": 0.14166666666666666,
+  "mean_score_bias": 0.04166666666666667,
+  "sample_sha256": "b5a90fcda485e37f774c89973de093a089f89bf595faa3c023cd67a9ec771c30",
+  "calibration_version": "1",
+  "judge_model": "qwen2.5:7b-instruct",
+  "judge_prompt_version": "1",
+  "source_run": "eval-v1-527163b9-bd56144f-20261127T180006Z",
+  "dataset_sha256": "32ac8ca32f345691a1cb89c3dc5922601e2fc9434e0a78c4279a8e1852709517",
+  "computed_at": "2026-11-27T18:20:25.068949+00:00"
+}

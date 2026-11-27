@@ -154,7 +154,7 @@ class FakeLLM:
 
     async def generate(self, prompt: str, json_schema: dict[str, Any]) -> str:
         question = re.search(r"^Question: (.*)$", prompt, re.MULTILINE)
-        keywords = _keywords(question.group(1)) if question else set()
+        keywords = content_keywords(question.group(1)) if question else set()
         blocks = re.findall(
             r"^\[\d+\] chunk_id=(\S+) \|.*?\n(.*?)(?=^\[\d+\] chunk_id=|\Z)",
             prompt,
@@ -224,7 +224,7 @@ _STOPWORDS = frozenset(
 )
 
 
-def _keywords(question: str) -> set[str]:
+def content_keywords(question: str) -> set[str]:
     return {
         token
         for token in re.findall(r"[a-z0-9]+", question.lower())

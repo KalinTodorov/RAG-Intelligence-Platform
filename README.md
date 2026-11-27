@@ -226,12 +226,30 @@ gate bites with a deliberately leaky reranker configuration, on both the citatio
 retrieval-only paths.
 
 Every run is a Langfuse dataset run tagged with the git SHA and a config hash (chunk
-window, embedding model, LLM, reranker flag, prompt version, provider mode, top_k) plus
-the dataset/manifest SHA-256, with per-item scores on the app's own query traces — any two
-runs over the same dataset + config are comparable. Quality thresholds are proposed from the
-first baseline run and user-approved, never set before. CI runs a free, GPU-less eval smoke
-(`pytest -m eval_smoke`) on the deterministic fake providers over an isolated fixture
-corpus. Definitions, run instructions, and reports: `eval/README.md`, `eval/runs/`.
+window, embedding model, LLM, reranker flag, prompt version, provider mode, top_k, judge
+model, judge rubric version) plus the dataset/manifest SHA-256, with per-item scores on the
+app's own query traces — any two runs over the same dataset + config are comparable.
+Quality thresholds are proposed from the first baseline run and user-approved, never set
+before. CI runs a free, GPU-less eval smoke (`pytest -m eval_smoke`) on the deterministic
+fake providers over an isolated fixture corpus. Definitions, run instructions, and reports:
+`eval/README.md`, `eval/runs/`.
+
+**Faithfulness judge (ticket 13).** Answered items are also scored for faithfulness by the
+local `qwen2.5:7b` as judge with a strict rubric: the answer is decomposed into atomic
+claims, each verdicted against the retrieved context (supported fraction, 0–1). The
+context join is ids-only in the trace (`retrieved_chunk_ids`, AC-9) plus a read-only
+ACL-scoped chunk-text fetch — the judge never sees text the caller could not retrieve.
+Judge failures degrade the item's score to `None` with a recorded error and never fail the
+run; CI uses a deterministic fake judge. Faithfulness is tracked, never gated. Because a
+7B judging its own output is noisy and self-lenient, the judge is **calibrated against 20
+agent-drafted, user-approved human labels** (human gate, approved 2026-11-27): on 31
+judge-decomposed claims the judge–human **claim agreement is 0.839**, exact item match
+0.80, mean |score difference| 0.142, bias +0.042 (mildly self-lenient). So run-level
+faithfulness (0.783 on the first judge-enabled 53-item run, 23 answered items judged) is a
+usable trend signal at roughly ±0.14 per-item resolution — not a precise per-item truth.
+The calibration sample, review sheet, and agreement report are committed artifacts:
+`eval/calibration-v1.json`, `eval/calibration-v1-review.md`, `eval/calibration-report.json`;
+details and the approval record in `eval/README.md`.
 
 **Baseline (2026-11-27, real models, 53 items, `top_k=8`, reranker off):** two official runs
 at git `136f3f85` / config `ce9d4592` (the second with the recorder fix still uncommitted —
@@ -354,8 +372,8 @@ as its tests land.
 | 10     | EDGAR scale                        | 82%  |
 | 11     | corpus freeze + eval dataset       | 84%  |
 | 12     | eval runner + leak gate            | 84%  |
-| 13     | judge calibration (current)        | 84%  |
-| 14     | demo walkthrough                   | 85%  |
+| 13     | judge calibration                  | 84%  |
+| 14     | demo walkthrough (current)         | 85%  |
 | 15     | reranker experiment                | 85%  |
 | 16     | acceptance polish                  | 85%  |
 

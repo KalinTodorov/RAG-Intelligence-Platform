@@ -30,9 +30,10 @@ import hashlib
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Protocol
+from uuid import UUID
 
 import httpx
 from langfuse.api import NotFoundError
@@ -40,10 +41,19 @@ from langfuse.api.resources.dataset_run_items.types.create_dataset_run_item_requ
     CreateDatasetRunItemRequest,
 )
 from langfuse.api.resources.score.types.create_score_request import CreateScoreRequest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from app.acl import acl_predicate
 from app.config import Settings
+from app.db.models import Chunk
+from app.db.session import tenant_session
+from app.evaljudge import JUDGE_PROMPT_VERSION, FakeJudge, Judge, OllamaJudge
 from app.evalkit import CorpusManifest, EvalDataset, EvalItem, caller_can_access
 from app.generation import PROMPT_VERSION, collapse_whitespace
+from app.personas import PERSONAS
+from app.providers import OllamaProvider
+from app.security import build_principals
 
 
 def build_config(
@@ -56,12 +66,15 @@ def build_config(
     prompt_version: str,
     provider_mode: str,
     top_k: int,
+    judge_model: str,
+    judge_prompt_version: str,
 ) -> dict[str, Any]:
     """The comparability fingerprint inputs (ticket 12): everything that
     changes retrieval or generation behavior between runs. provider_mode is
     included because fake and real providers with the same model names are
     NOT comparable runs; top_k because retrieval_hit_rate@k is measured at
-    that cut."""
+    that cut. Judge model + rubric version (ticket 13) ride along: they
+    change the faithfulness scores a run reports."""
     return {
         "chunk_tokens": chunk_tokens,
         "chunk_overlap_tokens": chunk_overlap_tokens,
@@ -71,6 +84,8 @@ def build_config(
         "prompt_version": prompt_version,
         "provider_mode": provider_mode,
         "top_k": top_k,
+        "judge_model": judge_model,
+        "judge_prompt_version": judge_prompt_version,
     }
 
 
@@ -86,6 +101,8 @@ def config_from_settings(settings: Settings, *, top_k: int = 8) -> dict[str, Any
         prompt_version=PROMPT_VERSION,
         provider_mode=settings.provider_mode,
         top_k=top_k,
+        judge_model=settings.judge_model,
+        judge_prompt_version=JUDGE_PROMPT_VERSION,
     )
 
 
@@ -109,6 +126,11 @@ class ItemScore:
     # Corpus keys for frozen documents; raw document UUIDs for documents
     # unknown to the freeze (which fail closed as leaks).
     leaked_documents: list[str]
+    # Ticket 13: the judge's supported-claim fraction for ANSWERED items.
+    # None = abstained (no claims) or a graceful judge failure (judge_error).
+    # Defaults keep pre-judge run reports loadable.
+    faithfulness: float | None = None
+    judge_error: str | None = None
 
 
 def _quote_matches_gold(quote: str, passages: Sequence[str]) -> bool:
@@ -189,6 +211,12 @@ class RunMetrics:
     acl_leak_rate: float
     abstention_rate: float
     abstention_by_type: dict[str, float]
+    # Ticket 13: mean faithfulness over JUDGED items (answered items the
+    # judge scored). Tracked and reported, never gated — the calibration
+    # agreement bounds how much it can be trusted. Defaults keep pre-judge
+    # run reports loadable.
+    faithfulness: float | None = None
+    judged_count: int = 0
 
 
 def _mean(values: Sequence[float]) -> float | None:
@@ -198,6 +226,7 @@ def _mean(values: Sequence[float]) -> float | None:
 def aggregate(scores: Sequence[ItemScore]) -> RunMetrics:
     answerable = [s for s in scores if s.type == "answerable"]
     accuracies = [s.citation_accuracy for s in scores if s.citation_accuracy is not None]
+    faithfulness_values = [s.faithfulness for s in scores if s.faithfulness is not None]
     by_type: dict[str, float] = {}
     for item_type in sorted({s.type for s in scores}):
         group = [s for s in scores if s.type == item_type]
@@ -210,6 +239,8 @@ def aggregate(scores: Sequence[ItemScore]) -> RunMetrics:
         acl_leak_rate=sum(s.leaked for s in scores) / len(scores) if scores else 0.0,
         abstention_rate=sum(s.abstained for s in scores) / len(scores) if scores else 0.0,
         abstention_by_type=by_type,
+        faithfulness=_mean(faithfulness_values),
+        judged_count=len(faithfulness_values),
     )
 
 
@@ -254,13 +285,115 @@ class EvalRunError(RuntimeError):
 
 
 class TraceReader(Protocol):
-    async def retrieved_document_ids(self, trace_id: str) -> list[str]: ...
+    """The query trace's final output: retrieved_document_ids (top-k document
+    set) and retrieved_chunk_ids (the judge's context join) — ids only."""
+
+    async def trace_output(self, trace_id: str) -> dict[str, Any]: ...
 
 
 class RunRecorder(Protocol):
     async def record_item(self, item: EvalItem, score: ItemScore) -> None: ...
 
     async def finalize(self, report: "RunReport") -> None: ...
+
+
+class ContextReader(Protocol):
+    """The faithfulness judge's evidence: chunk texts for the top-k retrieved
+    chunk ids, as the item's caller (ACL enforced — unauthorized ids yield
+    no text)."""
+
+    async def chunk_texts(self, chunk_ids: Sequence[str], caller: str) -> list[str]: ...
+
+
+class SqlContextReader:
+    """Read-only chunk-text fetch for the judge (live runs and the CI smoke).
+
+    Reuses the app's OWN ACL predicate under the caller's tenant setting, so
+    the judge can never see text the caller could not retrieve. Ids unknown
+    or unauthorized simply yield no text; the leak gate handles the security
+    signal separately. Retrieval order is preserved for the numbered prompt.
+    """
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._engine = engine
+
+    async def chunk_texts(self, chunk_ids: Sequence[str], caller: str) -> list[str]:
+        if not chunk_ids:
+            return []
+        persona = PERSONAS[caller]
+        principals = build_principals(persona.sub, persona.groups)
+        async with tenant_session(self._engine, persona.tenant_id) as session:
+            rows = (
+                await session.execute(
+                    select(Chunk.id, Chunk.text).where(
+                        Chunk.id.in_([UUID(chunk_id) for chunk_id in chunk_ids]),
+                        acl_predicate(Chunk, persona.tenant_id, principals),
+                    )
+                )
+            ).all()
+        text_by_id = {str(row.id): row.text for row in rows}
+        return [text_by_id[chunk_id] for chunk_id in chunk_ids if chunk_id in text_by_id]
+
+
+async def _judge_item(
+    item: EvalItem,
+    body: Mapping[str, Any],
+    trace: Mapping[str, Any],
+    score: ItemScore,
+    judge: Judge,
+    context_reader: ContextReader,
+) -> ItemScore:
+    """Faithfulness for one ANSWERED item. Every failure mode degrades to a
+    None score plus an error tag — the run continues (ticket 13 AC)."""
+    chunk_ids = [str(chunk_id) for chunk_id in trace.get("retrieved_chunk_ids", [])]
+    try:
+        passages = await context_reader.chunk_texts(chunk_ids, item.caller)
+    except Exception:
+        return replace(score, judge_error="context_unavailable")
+    if not passages:
+        return replace(score, judge_error="no_context")
+    try:
+        result = await judge.judge(item.question, str(body["answer"]), passages)
+    except Exception:
+        # The shipped judges degrade internally; this boundary catch makes
+        # "a judge failure never crashes the run" structural for ANY Judge.
+        return replace(score, judge_error="judge_failed")
+    return replace(score, faithfulness=result.score, judge_error=result.error)
+
+
+@dataclass(frozen=True)
+class JudgeStack:
+    """The judge wiring shared by the live scripts: the judge, its
+    ACL-scoped context reader, and the resources to close afterwards."""
+
+    judge: Judge
+    context_reader: ContextReader
+    engine: AsyncEngine
+    judge_llm: OllamaProvider | None
+
+    async def aclose(self) -> None:
+        if self.judge_llm is not None:
+            await self.judge_llm.aclose()
+        await self.engine.dispose()
+
+
+def build_judge_stack(settings: Settings) -> JudgeStack:
+    """One factory for the live scripts: the real judge binds an
+    OllamaProvider to judge_model (the one HTTP client implementation);
+    fake mode swaps in the deterministic stand-in, same as the providers."""
+    judge_llm = (
+        OllamaProvider(settings.model_copy(update={"llm_model": settings.judge_model}))
+        if settings.provider_mode == "ollama"
+        else None
+    )
+    judge: Judge = OllamaJudge(judge_llm) if judge_llm is not None else FakeJudge()
+    engine = create_async_engine(settings.database_url)
+    return JudgeStack(
+        judge=judge,
+        context_reader=SqlContextReader(engine),
+        engine=engine,
+        judge_llm=judge_llm,
+    )
 
 
 @dataclass(frozen=True)
@@ -338,13 +471,22 @@ async def run_eval(
     top_k: int = 8,
     thresholds: Mapping[str, float] | None = None,
     on_item: Callable[[ItemScore], None] | None = None,
+    judge: Judge | None = None,
+    context_reader: ContextReader | None = None,
 ) -> RunReport:
     """One eval run: every item through POST /v1/query as its seeded persona —
     the same path as the demo. The leak gate is hard; quality thresholds are
     optional and only ever come from an approved post-baseline proposal.
-    on_item is an optional progress hook for long live runs."""
+    on_item is an optional progress hook for long live runs.
+
+    With a judge + context reader, every ANSWERED item also gets a
+    faithfulness score (supported-claim fraction against the retrieved
+    context). Judge failures degrade that score to None with a recorded
+    error — they never fail the run."""
     if not dataset.items:
         raise EvalRunError("dataset is empty")
+    if (judge is None) != (context_reader is None):
+        raise EvalRunError("judge and context_reader must be provided together")
     missing_tokens = {item.caller for item in dataset.items} - set(tokens)
     if missing_tokens or "insider" not in tokens:
         raise EvalRunError(f"missing persona tokens: {sorted(missing_tokens | {'insider'})}")
@@ -362,8 +504,11 @@ async def run_eval(
         if response.status_code != 200:
             raise EvalRunError(f"{item.id}: query failed HTTP {response.status_code}")
         body: dict[str, Any] = response.json()
-        retrieved = await trace_reader.retrieved_document_ids(body["trace_id"])
+        trace = await trace_reader.trace_output(body["trace_id"])
+        retrieved = [str(doc_id) for doc_id in trace["retrieved_document_ids"]]
         score = score_item(item, {**body, "retrieved_document_ids": retrieved}, key_by_id, manifest)
+        if judge is not None and context_reader is not None and not score.abstained:
+            score = await _judge_item(item, body, trace, score, judge, context_reader)
         await recorder.record_item(item, score)
         scores.append(score)
         if on_item is not None:
@@ -398,10 +543,9 @@ async def run_eval(
 
 
 class LangfuseTraceReader:
-    """Reads the top-k retrieved document ids from the query trace via the
-    Langfuse REST API. Ingestion is async (worker -> ClickHouse), so poll
-    until the trace exposes its final output — same pattern as
-    scripts/verify_tracing.py."""
+    """Reads the query trace's final output via the Langfuse REST API.
+    Ingestion is async (worker -> ClickHouse), so poll until the trace
+    exposes its final output — same pattern as scripts/verify_tracing.py."""
 
     def __init__(
         self,
@@ -419,7 +563,7 @@ class LangfuseTraceReader:
         self._timeout_s = timeout_s
         self._poll_s = poll_s
 
-    async def retrieved_document_ids(self, trace_id: str) -> list[str]:
+    async def trace_output(self, trace_id: str) -> dict[str, Any]:
         deadline = time.monotonic() + self._timeout_s
         while True:
             response = await self._client.get(f"/api/public/traces/{trace_id}")
@@ -427,7 +571,7 @@ class LangfuseTraceReader:
                 output = response.json().get("output") or {}
                 ids = output.get("retrieved_document_ids")
                 if isinstance(ids, list):
-                    return [str(doc_id) for doc_id in ids]
+                    return dict(output)
             if time.monotonic() >= deadline:
                 raise EvalRunError(
                     f"trace {trace_id} never exposed retrieved_document_ids within "
@@ -513,6 +657,10 @@ def item_score_payloads(score: ItemScore) -> list[dict[str, Any]]:
                 "data_type": "NUMERIC",
             }
         )
+    if score.faithfulness is not None:
+        payloads.append(
+            {"name": "faithfulness", "value": score.faithfulness, "data_type": "NUMERIC"}
+        )
     return payloads
 
 
@@ -525,6 +673,7 @@ def run_score_payloads(report: RunReport) -> list[dict[str, Any]]:
         "abstention_correctness": metrics.abstention_correctness,
         "acl_leak_rate": metrics.acl_leak_rate,
         "abstention_rate": metrics.abstention_rate,
+        "faithfulness": metrics.faithfulness,
     }
     return [
         {"name": name, "value": value, "data_type": "NUMERIC"}

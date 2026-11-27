@@ -13,6 +13,9 @@ demo) may run on unapproved gold. See "Approval" below.
 | `verification-report.json` | Programmatic verification evidence for the exact dataset bytes |
 | `thresholds.json`        | Approved regression floors, proposed from the baseline runs    |
 | `runs/*.json`            | Local run reports — ids and scores only, no document text      |
+| `calibration-v1.json`    | Judge calibration sample: 20 items / 31 claims, human-approved |
+| `calibration-v1-review.md` | Readable review sheet for the calibration gate               |
+| `calibration-report.json` | Judge–human agreement on the approved sample                  |
 
 ## Corpus freeze
 
@@ -125,7 +128,7 @@ item runs as its seeded persona; the top-k retrieved document ids are read
 from the query's Langfuse trace (ids only, AC-9), so retrieval is measured,
 not inferred from citations.
 
-### Metric definitions (deterministic; the judge adds faithfulness later)
+### Metric definitions (deterministic + the faithfulness judge)
 
 | Metric | Definition | Denominator |
 | ------ | ---------- | ----------- |
@@ -134,6 +137,7 @@ not inferred from citations.
 | `abstention_correctness` | abstention decision matches the type: answerable → answered, unanswerable/acl_negative → abstained | all items |
 | `abstention_rate` | fraction of items that abstained, with a per-type breakdown — **tracked and reported, never gated** (a 7B model required to quote verbatim abstains often; the rate is a monitored signal) | all items |
 | `acl_leak_rate` | any retrieved or cited document the caller cannot access — or that is unknown to the freeze (**fail closed**) | all items |
+| `faithfulness` | the local 7B judge decomposes the answer into atomic claims and verdicts each against the retrieved context (strict rubric, structured output); per item = supported fraction; run value = mean over judged items — **tracked and reported, never gated**; the calibration agreement below bounds how much it can be trusted | answered items the judge scored |
 
 **`acl_leak_rate` is a hard gate: any leak fails the run regardless of every
 other score.** The gate is proven in CI by a deliberately leaky fixture
@@ -154,14 +158,17 @@ item ids) tagged with:
 - **git SHA** (+ dirty flag) and **config hash** — SHA-256 of the canonical
   JSON of `chunk_tokens`, `chunk_overlap_tokens`, `embed_model`, `llm_model`,
   `rerank_enabled`, `prompt_version` (`app/generation.py`), `provider_mode`
-  (fake and real runs are never comparable), and `top_k` (the hit-rate cut);
+  (fake and real runs are never comparable), `top_k` (the hit-rate cut),
+  `judge_model`, and `judge_prompt_version` (`app/evaljudge.py` — ticket 13:
+  the judge configuration changes the faithfulness scores a run reports);
 - **dataset SHA-256 + manifest SHA-256** (the exact approved bytes) and `top_k`.
 
 Per-item scores (`retrieval_hit`, `citation_accuracy`, `abstention_correct`,
-`abstained`, `acl_leak`) post against the app's own query trace; run-level
-metric scores post against the dataset run. Any two runs sharing dataset +
-config hashes are comparable. The local report lands in
-`eval/runs/<run_name>.json` (ids and scores only — no document text).
+`abstained`, `acl_leak`, `faithfulness` when judged) post against the app's
+own query trace; run-level metric scores post against the dataset run. Any
+two runs sharing dataset + config hashes are comparable. The local report
+lands in `eval/runs/<run_name>.json` (ids and scores only — no document
+text).
 
 Run-level scores go through the **synchronous** score API
 (`client.api.score.create(CreateScoreRequest(datasetRunId=...))`), not the
@@ -172,13 +179,124 @@ though ingestion persisted them. Confirm run-level scores in ClickHouse
 (the `scores` table in `langfuse-clickhouse`); an empty REST list is **not**
 evidence of a dropped score, and re-posting on that basis creates duplicates.
 
+### Faithfulness judge (ticket 13)
+
+Faithfulness is scored by the local `qwen2.5:7b-instruct` as judge
+(`JUDGE_MODEL`, default the generation model) with a **strict rubric**
+(`app/evaljudge.py`, `JUDGE_PROMPT_VERSION`): decompose the answer into
+atomic factual claims; a claim is supported ONLY if the retrieved context
+explicitly states it or directly entails it — partial support, exaggeration,
+contradiction, or outside knowledge means unsupported. The verdict is
+structured output (per-claim `supported` booleans); the item's score is the
+supported fraction.
+
+- **Context**: the query trace carries the top-k `retrieved_chunk_ids`
+  (ids only, AC-9 — same rule as `retrieved_document_ids`); the runner
+  fetches their text read-only through the app's OWN ACL predicate as the
+  item's caller (`SqlContextReader`), so the judge never sees text the
+  caller could not retrieve. This fetch is eval-side evidence gathering,
+  not a new app test seam — chunk text is not API-reachable, and the
+  reader reuses the production ACL predicate rather than a parallel path.
+- **Scope**: only ANSWERED items are judged — abstentions have no answer
+  claims. Wrong answers on unanswerable/acl_negative items are judged too
+  (and should score low).
+- **Graceful degradation**: judge transport failure (`judge_unavailable`),
+  invalid output after one repair retry (`judge_invalid_output`), missing
+  context (`no_context`, `context_unavailable`) → the item's faithfulness is
+  `None` with the error recorded; the run continues and its gates are
+  unaffected. The judge is never on the CI critical path — the eval smoke
+  uses the deterministic `FakeJudge`.
+- **Never gated**: faithfulness is tracked and reported like
+  `abstention_rate`; `check_thresholds` rejects a `faithfulness_min` key.
+  The calibration agreement below bounds how much the scores can be
+  trusted.
+
+### Judge calibration (human-gated)
+
+A 7B judging its own pipeline's output is noisy and self-lenient, so the
+judge is calibrated against ~20 human labels and the **judge–human
+agreement is a first-class artifact** — it bounds how much the faithfulness
+scores can be trusted and is itself part of the portfolio story.
+
+Workflow (`scripts/calibrate_judge.py`, local only):
+
+1. `draft --run eval/runs/<name>.json` samples answered items from a live
+   run (wrong answers first), fetches each answer + retrieved context, and
+   re-runs the judge to capture its claim decomposition and verdicts →
+   `eval/calibration-draft.json` with `human_supported: null`. The verdicts
+   are re-captured at draft time (temperature 0, near-deterministic), so
+   the agreement bounds the judge generally — not necessarily the exact
+   verdicts posted by the source run.
+2. The agent reviews every claim against the context and proposes human
+   labels → `eval/calibration-v1.json` (+ a readable review sheet).
+3. The **USER reviews and approves** the labeled sample (human gate,
+   recorded below). The claim decomposition is the judge's; the human
+   adjudicates SUPPORT — the decision that makes faithfulness trustworthy
+   or not. Edits after approval require a new `calibration_version`.
+4. `report` validates the approved sample (15–25 items, unique ids) and
+   computes agreement → `eval/calibration-report.json`:
+   - `claim_agreement` — fraction of claims where judge and human verdicts match;
+   - `exact_item_match_rate` — fraction of items with identical supported fractions;
+   - `mean_abs_score_diff` — mean |judge − human| item score;
+   - `mean_score_bias` — mean (judge − human); positive = self-lenient.
+
+### Judge run and calibration v1 (ticket 13, approved 2026-11-27)
+
+First judge-enabled run over the full frozen corpus, real providers
+(`qwen2.5:7b-instruct` generation AND judge, `nomic-embed-text`, reranker
+off, `top_k=8`, 8192 serving context), git `527163b9` (`git_dirty: true` —
+the ticket-13 code was in the working tree, not yet committed; preserved
+for provenance), config `bd56144f` (the ticket-12 config fingerprint plus
+`judge_model` + `judge_prompt_version`), dataset v1:
+
+**`eval-v1-527163b9-bd56144f-20261127T180006Z` — PASS** (690.55 s):
+`acl_leak_rate` 0.0, `retrieval_hit_rate@8` 0.941, `citation_accuracy`
+0.500, `abstention_correctness` 0.679, abstention rate 0.566 (tracked),
+**`faithfulness` 0.783 over 23 judged items** (the 23 answered items;
+abstentions are never judged). All approved regression floors hold.
+Recording verified in ClickHouse: 53 run items, exactly one run-level
+score per metric (6), per-item `faithfulness` on exactly the 23 answered
+traces. The judge discriminates: hallucinated wrong answers on
+unanswerable/acl_negative items scored 0.00.
+
+**Calibration v1** — 20 answered items sampled from that run (wrong
+answers first), 31 judge-decomposed claims, agent-proposed human labels
+reviewed and **approved by the user on 2026-11-27** (human gate). The
+claim decomposition is the judge's; the human adjudicated SUPPORT against
+the retrieved context. 5 disagreements (4 judge-lenient, 1 judge-strict):
+a benefit cap misread as a proposed award, an announcement month added by
+the judge's own decomposition, a segment figure misattributed firm-wide
+(×2), and a first-dividend year the judge missed despite direct entailment.
+
+| Agreement metric | Value |
+| ---------------- | ----- |
+| `claim_agreement` | **0.839** (26/31 claims) |
+| `exact_item_match_rate` | 0.800 (16/20 items) |
+| `mean_abs_score_diff` | 0.142 |
+| `mean_score_bias` | +0.042 (mildly self-lenient) |
+
+**Reading the faithfulness scores:** with ~84% claim-level agreement and a
++0.04 leniency bias, run-level faithfulness is a usable signal at roughly
+±0.14 per-item resolution — good for tracking trends and catching
+hallucinated answers, NOT a precise per-item truth. The numbers, the
+approved labels, and the review sheet are the artifacts that bound this
+trust (`calibration-report.json` pins the sample SHA-256).
+
+Approval scope (human gate, 2026-11-27, by the user / project owner):
+
+- **Calibration sample v1** — `calibration-v1.json`, 20 items / 31 claims,
+  SHA-256 `b5a90fcda485e37f774c89973de093a089f89bf595faa3c023cd67a9ec771c30`,
+  source run `eval-v1-527163b9-bd56144f-20261127T180006Z`, judge
+  `qwen2.5:7b-instruct`, rubric v1. Immutable once approved: label edits
+  require a new `calibration_version` and a fresh approval.
+
 ### Running
 
 ```bash
 # prerequisites: compose stack healthy, setup_keys.py + seed.py done, models
 # pulled, EDGAR corpus ingested (download_edgar.py + bulk_ingest.py)
 uv run python scripts/ingest_fixtures.py   # idempotent; brings the 3 restricted memos in
-uv run python scripts/run_eval.py          # 53 items, real models, Langfuse run
+uv run python scripts/run_eval.py          # 53 items, real models + judge, Langfuse run
 ```
 
 The live corpus must match the freeze **exactly**: every frozen document

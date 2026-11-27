@@ -42,6 +42,7 @@ from app.evalrun import (
     ItemScore,
     LangfuseRunRecorder,
     LangfuseTraceReader,
+    build_judge_stack,
     config_from_settings,
     config_hash,
     run_eval,
@@ -130,6 +131,10 @@ async def main() -> int:
             sys.exit(f"error: API not ready ({ready.status_code}) — is the compose stack up?")
         reader = LangfuseTraceReader(langfuse_host, public_key, secret_key)
         langfuse = Langfuse(public_key=public_key, secret_key=secret_key, host=langfuse_host)
+        # The faithfulness judge (ticket 13): the same local 7B by default,
+        # bound to judge_model; fake mode uses the deterministic stand-in.
+        # Its context comes from a read-only ACL-scoped chunk-text fetch.
+        stack = build_judge_stack(settings)
         recorder = LangfuseRunRecorder(
             langfuse,
             dataset_name=DATASET_NAME,
@@ -159,10 +164,15 @@ async def main() -> int:
                 flags.append("LEAK")
             if not score.abstention_correct:
                 flags.append("abstention-mismatch")
+            if score.judge_error:
+                flags.append(score.judge_error)
             suffix = f" [{' '.join(flags)}]" if flags else ""
+            faith = (
+                f" faithfulness={score.faithfulness:.2f}" if score.faithfulness is not None else ""
+            )
             print(
                 f"  {len(done) + 1}/{len(dataset.items)} {score.item_id} "
-                f"abstained={score.abstained} citations={score.citation_count}{suffix}",
+                f"abstained={score.abstained} citations={score.citation_count}{faith}{suffix}",
                 flush=True,
             )
             done.append(score)
@@ -184,9 +194,12 @@ async def main() -> int:
                 top_k=args.top_k,
                 thresholds=thresholds,
                 on_item=progress,
+                judge=stack.judge,
+                context_reader=stack.context_reader,
             )
         finally:
             await reader.aclose()
+            await stack.aclose()
             langfuse.flush()
 
     runs_dir = ROOT / "eval" / "runs"
@@ -201,6 +214,10 @@ async def main() -> int:
     print(f"  abstention_correctness:   {metrics.abstention_correctness}")
     print(f"  acl_leak_rate (gate = 0): {metrics.acl_leak_rate}")
     print(f"  abstention_rate (tracked):{metrics.abstention_rate} {metrics.abstention_by_type}")
+    print(
+        f"  faithfulness (tracked):   {metrics.faithfulness} "
+        f"(judged {metrics.judged_count}/{metrics.item_count})"
+    )
     for violation in report.gate_violations:
         print(f"  LEAK: {violation}")
     for violation in report.threshold_violations:

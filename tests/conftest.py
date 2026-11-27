@@ -353,13 +353,13 @@ def final_trace_output(tracer: RecordingTracer, trace_id: str) -> dict[str, Any]
 
 class RecordedTraceReader:
     """Reads the final trace output from a RecordingTracer — the CI counterpart
-    of the live LangfuseTraceReader (same retrieved_document_ids contract)."""
+    of the live LangfuseTraceReader (same trace_output contract)."""
 
     def __init__(self, tracer: RecordingTracer) -> None:
         self._tracer = tracer
 
-    async def retrieved_document_ids(self, trace_id: str) -> list[str]:
-        return list(final_trace_output(self._tracer, trace_id)["retrieved_document_ids"])
+    async def trace_output(self, trace_id: str) -> dict[str, Any]:
+        return final_trace_output(self._tracer, trace_id)
 
 
 class RecordingRunRecorder:

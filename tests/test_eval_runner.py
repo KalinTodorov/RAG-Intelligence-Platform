@@ -30,27 +30,33 @@ from alembic import command
 from app.config import Settings
 from app.db.bootstrap import APP_DB_ROLE, ensure_app_role
 from app.db.models import Tenant
+from app.evaljudge import FakeJudge, Judge, JudgeResult, OllamaJudge
 from app.evalkit import CorpusDocument, CorpusManifest, EvalDataset, EvalItem, validate_dataset
 from app.evalrun import (
+    ContextReader,
     EvalRunError,
     ItemScore,
     RunReport,
+    SqlContextReader,
     config_from_settings,
     config_hash,
     resolve_corpus,
     run_eval,
 )
+from app.generation import collapse_whitespace
 from app.personas import PERSONAS, TENANT_A_ID, TENANT_A_NAME, TENANT_B_ID, TENANT_B_NAME
 from app.providers import LLM, Reranker
 from app.retrieval import RetrievedChunk
 from app.worker import ingest_document
 from tests.conftest import (
     APP_DB_PASSWORD,
+    BrokenLLM,
     RecordedTraceReader,
     RecordingRunRecorder,
     RecordingTracer,
     ScriptedLLM,
     app_client,
+    final_trace_output,
     post_upload,
     token_for,
     worker_ctx,
@@ -213,6 +219,8 @@ async def do_run(
     llm: LLM | None = None,
     reranker: Reranker | None = None,
     on_item: Callable[[ItemScore], None] | None = None,
+    judge: Judge | None = None,
+    context_reader: ContextReader | None = None,
 ) -> RunReport:
     tokens = {key: token_for(key, jwt_keypair[0]) for key in PERSONAS}
     async with app_client(settings, tracer=tracer, llm=llm, reranker=reranker) as client:
@@ -229,6 +237,8 @@ async def do_run(
             dataset_sha256=file_sha256(ROOT / "eval" / "dataset-v1.json"),
             manifest_sha256=file_sha256(ROOT / "eval" / "corpus-manifest.json"),
             on_item=on_item,
+            judge=judge,
+            context_reader=context_reader,
         )
 
 
@@ -243,22 +253,36 @@ async def test_eval_smoke_on_fakes(
     tracer = RecordingTracer()
     recorder = RecordingRunRecorder()
     progress: list[ItemScore] = []
-    report = await do_run(
-        eval_settings,
-        jwt_keypair,
-        smoke_dataset,
-        fixture_manifest,
-        run_name="smoke-1",
-        tracer=tracer,
-        recorder=recorder,
-        on_item=progress.append,
-    )
+    engine = create_async_engine(eval_settings.database_url)
+    try:
+        report = await do_run(
+            eval_settings,
+            jwt_keypair,
+            smoke_dataset,
+            fixture_manifest,
+            run_name="smoke-1",
+            tracer=tracer,
+            recorder=recorder,
+            on_item=progress.append,
+            judge=FakeJudge(),
+            context_reader=SqlContextReader(engine),
+        )
+    finally:
+        await engine.dispose()
     assert len(progress) == len(smoke_dataset.items)
     assert report.passed, report.gate_violations
     assert report.metrics.acl_leak_rate == 0.0
     assert report.metrics.item_count == len(smoke_dataset.items)
     assert report.metrics.retrieval_hit_rate is not None
     assert report.metrics.abstention_correctness is not None
+    # Ticket 13: the fake judge scores every ANSWERED item; abstentions have
+    # no answer claims and are never judged.
+    answered = [s for s in report.items if not s.abstained]
+    assert answered
+    assert all(s.faithfulness is not None and 0.0 <= s.faithfulness <= 1.0 for s in answered)
+    assert all(s.faithfulness is None for s in report.items if s.abstained)
+    assert report.metrics.judged_count == len(answered)
+    assert report.metrics.faithfulness is not None
     # Abstention is tracked explicitly, per type — a monitored signal.
     assert 0.0 <= report.metrics.abstention_rate <= 1.0
     assert set(report.metrics.abstention_by_type) == {
@@ -442,6 +466,141 @@ async def test_leak_gate_bites_on_retrieval_even_when_abstaining(
     assert score.abstention_correct is True  # abstained as expected...
     assert score.leaked is True  # ...but the restricted chunk was retrieved
     assert score.citation_count == 0
+
+
+@pytest.mark.eval_smoke
+async def test_judge_outage_degrades_scores_and_never_fails_the_run(
+    eval_settings: Settings,
+    jwt_keypair: tuple[str, str],
+    frozen_fixtures: None,
+    smoke_dataset: EvalDataset,
+    fixture_manifest: CorpusManifest,
+) -> None:
+    """A dead judge (transport failure on every call) leaves faithfulness
+    None with a recorded error per answered item — the run still completes
+    and passes its gates. The judge is never on the CI critical path."""
+    engine = create_async_engine(eval_settings.database_url)
+    try:
+        report = await do_run(
+            eval_settings,
+            jwt_keypair,
+            smoke_dataset,
+            fixture_manifest,
+            run_name="judge-outage",
+            tracer=RecordingTracer(),
+            recorder=RecordingRunRecorder(),
+            judge=OllamaJudge(BrokenLLM()),
+            context_reader=SqlContextReader(engine),
+        )
+    finally:
+        await engine.dispose()
+    assert report.passed, report.gate_violations
+    assert report.metrics.faithfulness is None
+    assert report.metrics.judged_count == 0
+    answered = [s for s in report.items if not s.abstained]
+    assert answered
+    assert all(s.faithfulness is None and s.judge_error == "judge_unavailable" for s in answered)
+    assert all(s.judge_error is None for s in report.items if s.abstained)
+
+
+class RaisingJudge:
+    """A judge that violates the graceful-degradation contract by raising —
+    the runner's boundary catch must still keep the run alive."""
+
+    async def judge(self, question: str, answer: str, passages: Sequence[str]) -> JudgeResult:
+        raise RuntimeError("judge exploded")
+
+
+@pytest.mark.eval_smoke
+async def test_unexpected_judge_exception_degrades_and_never_fails_the_run(
+    eval_settings: Settings,
+    jwt_keypair: tuple[str, str],
+    frozen_fixtures: None,
+    smoke_dataset: EvalDataset,
+    fixture_manifest: CorpusManifest,
+) -> None:
+    engine = create_async_engine(eval_settings.database_url)
+    try:
+        report = await do_run(
+            eval_settings,
+            jwt_keypair,
+            smoke_dataset,
+            fixture_manifest,
+            run_name="judge-raises",
+            tracer=RecordingTracer(),
+            recorder=RecordingRunRecorder(),
+            judge=RaisingJudge(),
+            context_reader=SqlContextReader(engine),
+        )
+    finally:
+        await engine.dispose()
+    assert report.passed, report.gate_violations
+    answered = [s for s in report.items if not s.abstained]
+    assert answered
+    assert all(s.faithfulness is None and s.judge_error == "judge_failed" for s in answered)
+
+
+@pytest.mark.eval_smoke
+async def test_context_reader_enforces_the_callers_acl(
+    eval_settings: Settings,
+    jwt_keypair: tuple[str, str],
+    frozen_fixtures: None,
+    dataset: EvalDataset,
+    fixture_manifest: CorpusManifest,
+) -> None:
+    """The judge's context fetch reuses the app's own ACL predicate: the
+    insider sees the restricted memo's chunk text, the outsider never does
+    (even holding the chunk ids). Retrieval is scoped to the memo through
+    the API's document_ids filter so the fake providers surface it."""
+    item = falcon_item(dataset)
+    tracer = RecordingTracer()
+    insider = token_for("insider", jwt_keypair[0])
+    async with app_client(eval_settings, tracer=tracer) as client:
+        key_by_id = await resolve_corpus(client, insider, fixture_manifest)
+        memo_id = next(doc_id for doc_id, key in key_by_id.items() if key == "memo-project-falcon")
+        response = await client.post(
+            "/v1/query",
+            headers={"Authorization": f"Bearer {insider}"},
+            json={"question": item.question, "document_ids": [memo_id], "top_k": 8},
+        )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["abstained"] is False  # FakeLLM answers from the memo verbatim
+    chunk_ids = final_trace_output(tracer, body["trace_id"])["retrieved_chunk_ids"]
+    assert chunk_ids
+    passage = item.gold_passages[0].passage
+    engine = create_async_engine(eval_settings.database_url)
+    try:
+        reader = SqlContextReader(engine)
+        insider_texts = await reader.chunk_texts(chunk_ids, "insider")
+        outsider_texts = await reader.chunk_texts(chunk_ids, "outsider")
+    finally:
+        await engine.dispose()
+    # The verifier's match rule: whitespace-collapsed on both sides.
+    needle = collapse_whitespace(passage)
+    assert any(needle in collapse_whitespace(text) for text in insider_texts)
+    assert outsider_texts == []  # every retrieved chunk is the restricted memo
+
+
+@pytest.mark.eval_smoke
+async def test_judge_requires_a_context_reader(
+    eval_settings: Settings,
+    jwt_keypair: tuple[str, str],
+    frozen_fixtures: None,
+    smoke_dataset: EvalDataset,
+    fixture_manifest: CorpusManifest,
+) -> None:
+    with pytest.raises(EvalRunError, match="context_reader"):
+        await do_run(
+            eval_settings,
+            jwt_keypair,
+            smoke_dataset,
+            fixture_manifest,
+            run_name="judge-misconfigured",
+            tracer=RecordingTracer(),
+            recorder=RecordingRunRecorder(),
+            judge=FakeJudge(),
+        )
 
 
 async def test_corpus_drift_fails_the_run_before_any_query(
