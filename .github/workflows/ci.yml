@@ -44,7 +44,9 @@ jobs:
       # Ticket 12: the eval runner over the frozen fixture corpus on the
       # deterministic fake providers — free, fast, no GPU, no Langfuse.
       # Includes the deliberately leaky configuration proving the ACL gate.
-      - run: uv run pytest -m eval_smoke -q
+      # Ticket 14: the demo walkthrough doubles as an end-to-end smoke test
+      # (the full persona narrative on the same fakes).
+      - run: uv run pytest -m "eval_smoke or demo_smoke" -q
 
   test:
     runs-on: ubuntu-latest

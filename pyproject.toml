@@ -54,6 +54,7 @@ asyncio_default_fixture_loop_scope = "function"
 addopts = "-ra"
 markers = [
     "eval_smoke: the ticket-12 eval smoke — runner over the frozen fixture corpus on fake providers (free, GPU-less, Langfuse-free)",
+    "demo_smoke: the ticket-14 demo walkthrough — the full persona narrative as an end-to-end smoke test on fake providers",
 ]
 
 [tool.coverage.run]
@@ -65,7 +66,7 @@ concurrency = ["greenlet"]
 [tool.coverage.report]
 # Coverage ratchet: starts low at the walking skeleton (ticket 01) and rises
 # ticket by ticket to 85 at acceptance. See README "Coverage ratchet".
-fail_under = 84
+fail_under = 85
 show_missing = true
 
 [tool.mypy]

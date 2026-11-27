@@ -8,7 +8,7 @@ cost: local models via Ollama, self-hosted observability, committed fixture docu
 Spec of record: [`specs/rag-dd-platform-v1.md`](specs/rag-dd-platform-v1.md).
 Ticket board: [`.scratch/rag-dd-platform/issues/`](.scratch/rag-dd-platform/issues/).
 
-**Status:** EDGAR scale corpus (ticket 10). `POST /v1/documents` accepts multipart uploads
+**Status:** demo walkthrough (ticket 14). `POST /v1/documents` accepts multipart uploads
 (202 + document/job ids, no inline parsing), stores the raw file in the object store keyed by
 tenant + document id, and enqueues an ARQ job. The worker fetches the object, parses and
 chunks it, embeds the chunks via Ollama (`nomic-embed-text`), and upserts them in one
@@ -32,7 +32,10 @@ is traced in self-hosted Langfuse v3, and the `trace_id` in the query response (
 corpus to 300+ real 10-K filings, and a scripted bulk run ingests them through the normal
 upload path while probing that the API never blocks (see below). A leak-gated eval runner
 measures retrieval, citation, and abstention quality over the frozen corpus and records
-comparable Langfuse dataset runs (see below).
+comparable Langfuse dataset runs (see below). A one-command demo walkthrough
+(`scripts/demo.py`) prints the whole security story — cited answer, outsider abstention,
+cross-tenant emptiness, a live ACL grant flipping the answer — as a readable transcript with
+Langfuse trace links, and doubles as the CI end-to-end smoke test (see below).
 
 ## Quickstart (reviewer path)
 
@@ -312,6 +315,90 @@ there is no users table and no identity provider.
 | `outsider` | A      | member | `research`                      | no                        |
 | `user-b`   | B      | member | `research`                      | nothing of tenant A       |
 
+### Demo walkthrough (the security story in one command)
+
+`scripts/demo.py` prints the whole guarantee narrative as a readable transcript against the
+running stack — ingest the frozen fixtures, then watch access control happen live:
+
+```bash
+uv run python scripts/demo.py
+```
+
+Prerequisites: the compose stack up + identity setup (above). The script ingests the 12
+committed fixtures itself (idempotent content-hash dedup) — the EDGAR scale corpus is **not**
+required — and works offline once the models are pulled. No new dependencies (httpx is already
+in the stack); no paid services anywhere in the path. The transcript, with the real local
+models on the dev laptop:
+
+1. **Tenant A member** asks Apple's reportable segments → **cited answer**.
+2. **Restricted-file outsider** asks the Project Falcon price (the answer lives only in the
+   restricted memo) → **abstention** ("No authorized documents are available...").
+3. **Tenant B user** asks the same Apple question → **nothing** (cross-tenant isolation;
+   tenant B has no documents).
+4. **admin-a** PATCHes the memo's ACL to add `group:research`.
+5. The **same outsider** asks again → **cited answer from the memo** (AC-4 live): "42.50 USD
+   per share", quoted verbatim from `memo-project-falcon`.
+6. **admin-a** revokes back to `group:deal-confidential`, restoring the freeze.
+7. The outsider asks once more → **abstention again**.
+
+Every query step prints its Langfuse trace link
+(`http://localhost:3000/project/rag-dd-platform/traces/<trace_id>`). The ids are the same
+`trace_id` the query API returns, so they resolve to the real traces with all FR-17 spans
+(`auth`, `embed_query`, `retrieve_dense`, `retrieve_keyword`, `fuse`, `generate`, `verify`).
+Excerpt from a live run:
+
+```text
+=== 5. The same outsider asks again — the grant flips the answer (AC-4) ===
+Restricted-file outsider (outsider) asks:
+  Q: What price per share is Alpha Capital proposing to pay for Northwind Analytics under Project Falcon?
+  ANSWERED (1 citation(s))
+  A: Alpha Capital is proposing to pay 42.50 USD per share for Northwind Analytics under Project Falcon.
+  cite: memo-project-falcon.txt — "The proposed consideration is 1.85 billion USD in cash, equivalent to 42.50 USD per share on a fully diluted basis."
+  guarantee: after the grant, outsider cites the memo (AC-4) -> OK
+  trace: http://localhost:3000/project/rag-dd-platform/traces/ebdf5c9414f744409b50384aa99aaf57
+```
+
+The walkthrough is also the **CI end-to-end smoke test** (`pytest -m demo_smoke`,
+`tests/test_demo.py`): the same narrative runs on the deterministic fake providers over an
+isolated fixture corpus, asserting the provider-independent guarantees — member cited answer;
+outsider abstains before the grant and after the revoke; tenant B empty; the grant flips the
+answer to a memo citation. The outsider's ACL question is scoped to the memo via `document_ids`
+(the same technique the eval smoke uses) so the flip is crisp on the fakes; the ACL still blocks
+the memo for the unauthorized caller, so the scoped query leaks nothing. A failure-injection
+test proves the smoke bites when a guarantee breaks and that the ACL is restored either way.
+
+#### The same path by hand (mint-token CLI + Swagger)
+
+A reviewer can reproduce the scripted path manually. First ingest the committed fixtures (the
+script does this itself; by hand it is one idempotent command — the EDGAR corpus is not needed):
+
+```bash
+uv run python scripts/ingest_fixtures.py    # 0. the 12 frozen fixtures -> ready
+```
+
+Then mint a persona token, paste it into Swagger's **Authorize** dialog (`Bearer <token>`), and
+call the endpoints. The two questions are the approved dataset items the script uses:
+
+- **Apple question** (member-a and user-b): `POST /v1/query` with
+  `{"question":"What are Apple's reportable segments according to its fiscal 2024 Form 10-K?"}`.
+- **Falcon question** (outsider): `POST /v1/query` with
+  `{"question":"What price per share is Alpha Capital proposing to pay for Northwind Analytics under Project Falcon?","document_ids":["<memo_id>"]}`.
+
+```bash
+uv run python scripts/mint_token.py --persona member-a   # 1. Apple question -> cited answer
+uv run python scripts/mint_token.py --persona outsider   # 2. Falcon question -> abstention
+uv run python scripts/mint_token.py --persona user-b     # 3. Apple question -> nothing
+uv run python scripts/mint_token.py --persona admin-a    # 4. PATCH the memo ACL (below)
+```
+
+Find `{memo_id}` via `GET /v1/documents` as the **insider** (the restricted memo is
+`memo-project-falcon.txt`). As **admin-a**, `PATCH /v1/documents/{memo_id}/acl` with
+`{"visibility":"restricted","allowed_principals":["group:deal-confidential","group:research"]}`
+grants the research group; the outsider's very next Falcon query now cites the memo (AC-4, step
+5). Revoke by PATCHing `allowed_principals` back to `["group:deal-confidential"]` (step 6), then
+mint the outsider again and re-ask the Falcon question → abstention again (step 7). The
+`trace_id` in each query response links straight to its Langfuse trace.
+
 ### Database roles and RLS
 
 Migrations run as the **owner** role (`POSTGRES_USER`); the application connects as `rag_app`,
@@ -373,8 +460,8 @@ as its tests land.
 | 11     | corpus freeze + eval dataset       | 84%  |
 | 12     | eval runner + leak gate            | 84%  |
 | 13     | judge calibration                  | 84%  |
-| 14     | demo walkthrough (current)         | 85%  |
-| 15     | reranker experiment                | 85%  |
+| 14     | demo walkthrough                   | 85%  |
+| 15     | reranker experiment (current)      | 85%  |
 | 16     | acceptance polish                  | 85%  |
 
 ## License

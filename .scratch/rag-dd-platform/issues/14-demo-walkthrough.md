@@ -6,11 +6,22 @@ Spec of record: `specs/rag-dd-platform-v1.md` (demo surface decision, stories 47
 
 **Blocked by:** 08 — Live ACL grant/revoke; 09 — Tracing + Langfuse; 11 — Corpus freeze + eval dataset.
 
-**Status:** ready-for-agent
+**Status:** done (2026-11-27)
 
-- [ ] One command runs the full persona transcript end-to-end against the frozen fixtures
-- [ ] Transcript shows: cited answer, outsider abstention, cross-tenant emptiness, live ACL grant flipping the answer, trace links
-- [ ] No new dependencies (httpx already in the stack); script doubles as an e2e smoke test
-- [ ] README walkthrough reproduces the same path manually via mint-token CLI + Swagger
-- [ ] Demo works offline after initial model pull; no paid services anywhere in the path
-- [ ] Coverage gate ratcheted per the plan
+- [x] One command runs the full persona transcript end-to-end against the frozen fixtures
+- [x] Transcript shows: cited answer, outsider abstention, cross-tenant emptiness, live ACL grant flipping the answer, trace links
+- [x] No new dependencies (httpx already in the stack); script doubles as an e2e smoke test
+- [x] README walkthrough reproduces the same path manually via mint-token CLI + Swagger
+- [x] Demo works offline after initial model pull; no paid services anywhere in the path
+- [x] Coverage gate ratcheted per the plan (84 -> 85)
+
+**Done notes:** `app/demokit.py` (seam-1 walkthrough logic, mypy-strict) + `scripts/demo.py`
+(live wiring) + `tests/test_demo.py` (`demo_smoke`, run in the CI eval-smoke stage). Live run
+PASS on real Ollama: member cited answer; outsider abstention; tenant B empty; admin grant of
+`group:research` flips the outsider to a verbatim memo citation (42.50 USD/share, AC-4); revoke
+restores the freeze; every query step's trace link resolves to a real Langfuse trace with all
+FR-17 spans. The outsider's ACL question is scoped to the memo via `document_ids` so the flip is
+deterministic on the CI fakes (the ACL still blocks the memo for the unauthorized caller). A
+failure-injection test proves the smoke bites and restores the ACL even on failure. The demo
+needs only the 12 committed fixtures (content-hash join, not the strict whole-corpus freeze
+check), so it runs with or without the EDGAR corpus.
