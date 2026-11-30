@@ -72,7 +72,7 @@ Evidence: `eval/ac1-bulk-ingest-report.json` (distilled from
 `data/edgar/ac1-bulk-ingest-report.json`; raw per-probe records stay
 git-ignored with the corpus). Method + reproduction: `eval/README.md`
 "AC-1 re-verification". NFR-5 targets derived from these measurements:
-[README "Latency targets"](README.md#latency-targets-nfr-5).
+[ENGINEERING.md "Latency targets"](ENGINEERING.md#latency-targets-nfr-5).
 
 ### AC-2 — acl_leak_rate = 0 on the full eval run
 
